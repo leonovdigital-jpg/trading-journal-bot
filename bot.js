@@ -597,7 +597,7 @@ function fpEventsToday(fp, currencies) {
 // Forex Factory не нужен.
 function fpCalendarLine(fp, today, currencies, label) {
   if (!fp || fp.date !== today) {
-    return { final: false, text: `⏳ ${label}: календарь FundingPips ещё не прочитан — Мак сегодня ещё не включался. Дочитаю, как проснётся — до открытия Лондона.` };
+    return { final: false, text: `⏳ ${label}: календарь FundingPips ещё не прочитан — Мак сегодня ещё не включался. Дочитаю, как проснётся (до 21:00).` };
   }
   const list = evs => [...evs].sort((a, b) => a.time.localeCompare(b.time)).map(e => `${e.time}${assetsHit(e.currency)} — ${e.currency} ${e.title}`);
   if (fp.status === 'ok') {

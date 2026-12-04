@@ -7,7 +7,9 @@
 // означает «Restricted», решает сервер. Так правку можно сделать на сервере,
 // не трогая Мак.
 (() => {
-  const text = el => (el.innerText || '').split('\n').map(s => s.trim()).filter(Boolean);
+  // Ячейки <td> в innerText разделены табуляцией, а не переводом строки — делим по обоим,
+  // иначе код валюты не находится отдельной строкой и «строкой» становится вся таблица.
+  const text = el => (el.innerText || '').split(/[\n\t]+/).map(s => s.trim()).filter(Boolean);
   const out = {
     url: location.href,
     title: document.title,
@@ -20,6 +22,14 @@
   if (/Checkpoint/i.test(document.title)) { out.state = 'blocked'; return JSON.stringify(out); }
   if (/sign-?in|login/i.test(location.pathname) || /Sign in to your account/i.test(document.body.innerText)) {
     out.state = 'logged_out';
+    return JSON.stringify(out);
+  }
+  // Не страница FundingPips: страница ошибки Safari («Нет подключения к интернету»,
+  // safari-resource:/ErrorPage.html) или что-то чужое. 04.12.2026 Мак был без сети,
+  // и такую страницу приняли за пустой календарь — день отметился прочитанным.
+  if (!/(^|\.)fundingpips\.com$/i.test(location.hostname)) {
+    out.state = 'not_loaded';
+    out.sample = (document.title + ' · ' + (document.body ? document.body.innerText : '')).replace(/\s+/g, ' ').slice(0, 300);
     return JSON.stringify(out);
   }
 
@@ -67,8 +77,9 @@
 
   if (!out.rows.length) {
     // Ни одной строки: либо событий правда нет, либо страница не успела отрисоваться.
-    // Отличить помогает текст — пусть сервер посмотрит.
-    out.state = 'empty';
+    // Отличить помогает текст — пусть сервер посмотрит. «Пусто» засчитываем, только
+    // когда на странице есть сам календарь; иначе он ещё не отрисовался.
+    out.state = /Economic Calendar/i.test(document.body.innerText) ? 'empty' : 'not_loaded';
     out.sample = document.body.innerText.replace(/\s+/g, ' ').slice(0, 1500);
   }
   return JSON.stringify(out);
