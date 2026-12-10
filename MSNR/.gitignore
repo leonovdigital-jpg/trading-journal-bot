@@ -6,3 +6,6 @@ materials/**/*.webm
 materials/**/*.m4a
 materials/*/chunks/
 materials/*/frames/
+
+# Материалы личного обучения у 044 (PDF, записи) — платный контент, в git только наша база правил.
+044/sources/
