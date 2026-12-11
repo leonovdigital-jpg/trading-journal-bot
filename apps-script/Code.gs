@@ -53,6 +53,13 @@ function entryClassCol() { return planCol(PLAN_FIELDS.length); }
 var FILLED_TITLE = 'Заполнено';
 function filledCol() { return entryClassCol() + 1; }
 
+// Чувства трейдера (с 11.12.2026): «до» — вопрос при входе, «после» — при закрытии.
+// Названия колонок дал пользователь. В конце, как и всё добавленное после пропов.
+var FEELINGS_BEFORE_TITLE = 'Чувства до:';
+var FEELINGS_AFTER_TITLE = 'Чувства после:';
+function feelingsBeforeCol() { return filledCol() + 1; }
+function feelingsAfterCol() { return filledCol() + 2; }
+
 var PROPS_SHEET = 'Props';
 var STATS_SHEET = 'Статистика';
 var PROPS_MAX_ROW = 50;
@@ -1328,6 +1335,11 @@ function addNewTrade(sheet, data) {
     sheet.getRange(1, filledCol()).setValue(FILLED_TITLE).setFontWeight('bold');
     sheet.getRange(lastRow, filledCol()).setValue(String(data.filled));
   }
+  if (!isEmpty(data.feelingsBefore)) {
+    ensureColumns(sheet, feelingsAfterCol());
+    sheet.getRange(1, feelingsBeforeCol()).setValue(FEELINGS_BEFORE_TITLE).setFontWeight('bold');
+    sheet.getRange(lastRow, feelingsBeforeCol()).setValue(String(data.feelingsBefore));
+  }
   applyRowFormulas(sheet, lastRow);
 
   return createResponse(true, 'Trade added', { row: lastRow, accounts: written });
@@ -1366,6 +1378,15 @@ function updateTradeResult(sheet, data) {
   if (!isEmpty(data.errors)) {
     var prevErrors = values[rowIndex][COL_ERRORS - 1];
     sheet.getRange(row, COL_ERRORS).setValue(isEmpty(prevErrors) ? data.errors : prevErrors + ' | ' + data.errors);
+  }
+
+  // чувства после закрытия: так же — при закрытии по частям дописываем через « | »
+  if (!isEmpty(data.feelingsAfter)) {
+    ensureColumns(sheet, feelingsAfterCol());
+    sheet.getRange(1, feelingsAfterCol()).setValue(FEELINGS_AFTER_TITLE).setFontWeight('bold');
+    var fCell = sheet.getRange(row, feelingsAfterCol());
+    var prevFeel = fCell.getValue();
+    fCell.setValue(isEmpty(prevFeel) ? String(data.feelingsAfter) : prevFeel + ' | ' + data.feelingsAfter);
   }
 
   var results = data.results || [];
@@ -1645,10 +1666,12 @@ function buildHeaders(sheet) {
     sheet.getRange(1, last + 1, 1, tail).clearContent().setBackground(null);
   }
   // план и класс входа живут правее служебных колонок — их подписи возвращаем
-  ensureColumns(sheet, filledCol());
+  ensureColumns(sheet, feelingsAfterCol());
   sheet.getRange(1, planCol(0), 1, PLAN_FIELDS.length).setValues([PLAN_FIELDS]).setFontWeight('bold');
   sheet.getRange(1, entryClassCol()).setValue(ENTRY_CLASS_TITLE).setFontWeight('bold');
   sheet.getRange(1, filledCol()).setValue(FILLED_TITLE).setFontWeight('bold');
+  sheet.getRange(1, feelingsBeforeCol()).setValue(FEELINGS_BEFORE_TITLE).setFontWeight('bold');
+  sheet.getRange(1, feelingsAfterCol()).setValue(FEELINGS_AFTER_TITLE).setFontWeight('bold');
 }
 
 function migrateLegacy(ss, sheet) {

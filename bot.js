@@ -1049,7 +1049,9 @@ async function uploadToGoogleSheets(trade, links) {
       // Модель входа. До 20.11.2026 это поле здесь терялось: бот спрашивал, а в журнал не писал.
       entryClass: trade.entryClass || '',
       // «до входа» / «после входа» — ответ на первый вопрос (с 20.11.2026)
-      filled: trade.filled || ''
+      filled: trade.filled || '',
+      // «Что я чувствую до входа в сделку?» → колонка «Чувства до:» (с 11.12.2026)
+      feelingsBefore: trade.feelingsBefore || ''
     };
 
     const reply = await sheetsPost(payload);
@@ -1064,7 +1066,7 @@ async function uploadToGoogleSheets(trade, links) {
   }
 }
 
-async function updateTradeResult(trade, result, results, errors, result1h) {
+async function updateTradeResult(trade, result, results, errors, result1h, feelingsAfter) {
   try {
     const payload = {
       action: 'updateTrade',
@@ -1074,7 +1076,8 @@ async function updateTradeResult(trade, result, results, errors, result1h) {
       result: result,
       result1h: result1h || '',
       results: results,
-      errors: errors || ''
+      errors: errors || '',
+      feelingsAfter: feelingsAfter || ''
     };
 
     const data = await sheetsPost(payload);
@@ -1226,6 +1229,11 @@ const ENTRY_BUTTON = 'ВХОД';
 // С 20.11.2026 вход начинается с факторов за, потом против (просьба пользователя).
 // «За» пишется в колонку E (раньше «Мысли до»), «против» — в F, как и было.
 const FOR_QUESTION = '✅ Факторы за? ( 5 МИНУТ ТАЙМЕР)';
+// Чувства (11.12.2026, просьба пользователя): до входа — первым содержательным вопросом,
+// пока ещё не начал себя уговаривать факторами; после закрытия — за выводами.
+// Ответы — в колонки «Чувства до:» и «Чувства после:».
+const FEELINGS_BEFORE_QUESTION = '💭 Что я чувствую до входа в сделку?';
+const FEELINGS_AFTER_QUESTION = '💭 Что я чувствую после закрытия сделки?';
 const AGAINST_QUESTION = '🧨🧨 Факторы против?';
 const ASSETS = (process.env.ASSETS || 'UK100,USDCHF,XAUUSD').split(',').map(x => x.trim()).filter(Boolean);
 // Скрин входа бот снимает сам: 5 минут (в пределах сегодняшнего дня), 1h, 4h, 1d.
@@ -1436,6 +1444,7 @@ async function saveNewTrade(ctx, state) {
     grade: state.grade,
     entryClass: state.entryClass || '',
     filled: state.filled || '',
+    feelingsBefore: state.feelingsBefore || '',
     accounts: state.accSelected.map(name => ({ name: name, risk: state.accRisks[name] })),
     plan: position
   };
@@ -1501,6 +1510,14 @@ async function askUsdForNext(ctx, state) {
   );
 }
 
+async function askFeelingsAfter(ctx, state) {
+  state.step = 'closing_feelings';
+  userStates.set(ctx.chat.id, state);
+  await ctx.reply(FEELINGS_AFTER_QUESTION, {
+    reply_markup: { inline_keyboard: [[{ text: 'Пропустить', callback_data: 'feelings_skip' }]] }
+  });
+}
+
 async function finishClose(ctx, state) {
   const trade = state.closingTrade;
   const results = state.closeResults || [];
@@ -1536,7 +1553,7 @@ async function finishClose(ctx, state) {
 
   await ctx.reply('⏳ Записываю...');
 
-  const data = await updateTradeResult(trade, result, results, state.closeErrors, result1h);
+  const data = await updateTradeResult(trade, result, results, state.closeErrors, result1h, state.closeFeelings);
 
   if (!data) {
     await ctx.reply('❌ Ошибка при обновлении таблицы. Попробуй /closetrade ещё раз.');
@@ -1555,6 +1572,7 @@ async function finishClose(ctx, state) {
   if (shotsError) text += `\n\n⚠️ Скрины закрытия не снялись: ${shotsError}`;
   else if (closeShots) text += `\n📸 Скрины закрытия: 5м и 1ч`;
   if (state.closeErrors) text += `\n\n📝 ${state.closeErrors}`;
+  if (state.closeFeelings) text += `\n💭 ${state.closeFeelings}`;
   if (skipped.length > 0) text += `\n\n⏳ Ещё открыто: ${skipped.join(', ')} — закроешь через /closetrade`;
 
   await ctx.reply(text);
@@ -1946,6 +1964,12 @@ bot.on('text', async (ctx) => {
     } else if (state.step === 'waiting_prefill') {
       await ctx.reply('Сначала ответь кнопкой:\n\n' + PREFILL_QUESTION, { reply_markup: prefillKeyboard() });
 
+    } else if (state.step === 'waiting_feelings_before') {
+      state.feelingsBefore = text.trim();
+      state.step = 'waiting_for';
+      userStates.set(chatId, state);
+      await ctx.reply(FOR_QUESTION);
+
     } else if (state.step === 'waiting_for') {
       state.thoughts = text;
       state.step = 'waiting_against';
@@ -1966,6 +1990,10 @@ bot.on('text', async (ctx) => {
 
     } else if (state.step === 'closing_errors') {
       state.closeErrors = text.trim();
+      await askFeelingsAfter(ctx, state);
+
+    } else if (state.step === 'closing_feelings') {
+      state.closeFeelings = text.trim();
       await finishClose(ctx, state);
 
     } else if (state.step === 'closing_result') {
@@ -2154,9 +2182,9 @@ bot.on('callback_query', async (ctx) => {
         return;
       }
       state.filled = data === 'pre_before' ? 'до входа' : 'после входа';
-      state.step = 'waiting_for';
+      state.step = 'waiting_feelings_before';
       userStates.set(chatId, state);
-      await ctx.reply(FOR_QUESTION, { reply_markup: entryKeyboard() });
+      await ctx.reply(FEELINGS_BEFORE_QUESTION, { reply_markup: entryKeyboard() });
 
     } else if (data === 'ctx_with' || data === 'ctx_against') {
       if (state.step !== 'waiting_context') {
@@ -2229,6 +2257,15 @@ bot.on('callback_query', async (ctx) => {
         return;
       }
       state.closeErrors = '';
+      await askFeelingsAfter(ctx, state);
+
+    } else if (data === 'feelings_skip') {
+      if (state.step !== 'closing_feelings') {
+        await ack('Этот шаг уже пройден');
+        return;
+      }
+      state.closeFeelings = '';
+      await ctx.editMessageReplyMarkup({ inline_keyboard: [] }).catch(() => {});
       await finishClose(ctx, state);
 
     } else if (data.startsWith('close_trade_')) {
@@ -2243,6 +2280,9 @@ bot.on('callback_query', async (ctx) => {
 
       state.closingTrade = trade;
       state.closeQueue = trade.openProps;
+      // ответы прошлого закрытия не должны попасть в это
+      state.closeErrors = '';
+      state.closeFeelings = '';
 
       const open = trade.openProps.map(p => `${p.name} (${p.risk}%)`).join(', ');
       const closed = trade.closedProps.length > 0
