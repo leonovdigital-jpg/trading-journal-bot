@@ -1229,8 +1229,8 @@ const ENTRY_BUTTON = 'ВХОД';
 // С 20.11.2026 вход начинается с факторов за, потом против (просьба пользователя).
 // «За» пишется в колонку E (раньше «Мысли до»), «против» — в F, как и было.
 const FOR_QUESTION = '✅ Факторы за? ( 5 МИНУТ ТАЙМЕР)';
-// Чувства (11.12.2026, просьба пользователя): до входа — первым содержательным вопросом,
-// пока ещё не начал себя уговаривать факторами; после закрытия — за выводами.
+// Чувства (11.12.2026, просьба пользователя): до входа — сразу после «Факторы против»
+// (порядок выбрал пользователь); после закрытия — за выводами.
 // Ответы — в колонки «Чувства до:» и «Чувства после:».
 const FEELINGS_BEFORE_QUESTION = '💭 Что я чувствую до входа в сделку?';
 const FEELINGS_AFTER_QUESTION = '💭 Что я чувствую после закрытия сделки?';
@@ -1964,12 +1964,6 @@ bot.on('text', async (ctx) => {
     } else if (state.step === 'waiting_prefill') {
       await ctx.reply('Сначала ответь кнопкой:\n\n' + PREFILL_QUESTION, { reply_markup: prefillKeyboard() });
 
-    } else if (state.step === 'waiting_feelings_before') {
-      state.feelingsBefore = text.trim();
-      state.step = 'waiting_for';
-      userStates.set(chatId, state);
-      await ctx.reply(FOR_QUESTION);
-
     } else if (state.step === 'waiting_for') {
       state.thoughts = text;
       state.step = 'waiting_against';
@@ -1978,6 +1972,12 @@ bot.on('text', async (ctx) => {
 
     } else if (state.step === 'waiting_against') {
       state.against = text;
+      state.step = 'waiting_feelings_before';
+      userStates.set(chatId, state);
+      await ctx.reply(FEELINGS_BEFORE_QUESTION);
+
+    } else if (state.step === 'waiting_feelings_before') {
+      state.feelingsBefore = text.trim();
       state.step = 'waiting_context';
       userStates.set(chatId, state);
       await ctx.reply(CONTEXT_QUESTION, { reply_markup: contextKeyboard() });
@@ -2182,9 +2182,9 @@ bot.on('callback_query', async (ctx) => {
         return;
       }
       state.filled = data === 'pre_before' ? 'до входа' : 'после входа';
-      state.step = 'waiting_feelings_before';
+      state.step = 'waiting_for';
       userStates.set(chatId, state);
-      await ctx.reply(FEELINGS_BEFORE_QUESTION, { reply_markup: entryKeyboard() });
+      await ctx.reply(FOR_QUESTION, { reply_markup: entryKeyboard() });
 
     } else if (data === 'ctx_with' || data === 'ctx_against') {
       if (state.step !== 'waiting_context') {
