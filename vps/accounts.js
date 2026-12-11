@@ -18,6 +18,10 @@ const ACCOUNTS = [
     account: 'FundingPips', firm: 'FundingPips', size: '100 000 $',
     plan: '2 Step Flex', stage: 'Evaluation (позже будет Master — правила Master тоже нужны, отдельным блоком)',
     bought: 'в сентябре 2026',
+    // Варианты и надстройки, которые у него есть / которых нет. Правки только про то, чего у него
+    // нет, не присылаем (11.12.2026: пришла правка про выплату On Demand 100% — «нахер мне правила
+    // счетов, которых у меня нет»).
+    options: 'выплаты на Master — раз в 14 дней (Bi-Weekly). НЕТ: выплаты 100% по запросу (On Demand) и надстройки Swing',
     // Статьи, где лежат правила этой модели. Всё остальное в справке — про другие модели.
     pick: a => /^(2 Step Flex|News Trading & Weekend Holding|Responsible Trading Policy|Trade Copier|Reward Methods|Understanding Trading Mechanics|Master Account Setup)$/i.test(a.title),
     note: 'Поддержка FundingPips: правила счёта определяются датой покупки.',
@@ -62,7 +66,8 @@ function isMine(firm, article) {
 
 // Коротко о счетах фирмы — для разбора правок.
 function describeAccounts(firm) {
-  return ACCOUNTS.filter(a => a.firm === firm).map(a => `«${a.account}» — ${a.plan}, ${a.size}, этап: ${a.stage}`).join('; ');
+  return ACCOUNTS.filter(a => a.firm === firm)
+    .map(a => `«${a.account}» — ${a.plan}, ${a.size}, этап: ${a.stage}${a.options ? `, варианты: ${a.options}` : ''}`).join('; ');
 }
 
 module.exports = { ACCOUNTS, isMine, describeAccounts };
