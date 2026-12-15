@@ -185,7 +185,7 @@ function newRequestId() {
 
 // Список пропов живёт в Apps Script (PROPS) — бот берёт его оттуда,
 // чтобы не держать две копии. Fallback на случай недоступности Sheets.
-const DEFAULT_PROPS = ['Instant', 'FundingPips', 'CFT', 'TFW'];
+const DEFAULT_PROPS = ['Instant', 'FundingPips', 'CFT', 'TFW', 'ЛД'];
 let propsCache = null;
 // Размеры аккаунтов (лист Props) — база для пересчёта риска $ → %.
 // После пройденного челленджа размер меняется строкой в Props, поэтому держать их
@@ -1168,7 +1168,20 @@ const RISK_PRESETS = [0.25, 0.5, 1];
 const EXTRA_RISK_USD = { Instant: [300] };
 // Только свои суммы, без 0.25/0.5/1%: на TFW пользователь входит на 500$ или 700$
 // и не больше (21.11.2026). Там же лимит фирмы — 1% (1000$) на одну идею.
-const ONLY_RISK_USD = { TFW: [500, 700] };
+// ЛД — личный депозит 248$ (15.12.2026): по умолчанию 30$ и 50$.
+const ONLY_RISK_USD = { TFW: [500, 700], 'ЛД': [30, 50] };
+
+// Потолок «своей» суммы — защита от опечатки, доля аккаунта. На пропах 10%; на личном
+// депозите обычный вход — 12–20% счёта, поэтому там потолок — весь счёт.
+const MAX_RISK_SHARE = { 'ЛД': 1 };
+function maxRiskUsd(size, name) {
+  return Math.round(size * (MAX_RISK_SHARE[name] || 0.1));
+}
+function badRiskText(size, name) {
+  const example = (ONLY_RISK_USD[name] || [300])[0];
+  const share = Math.round((MAX_RISK_SHARE[name] || 0.1) * 100);
+  return `Не понял сумму. Введи риск в долларах, например ${example} (не больше ${maxRiskUsd(size, name)}$ — это ${share}% аккаунта)`;
+}
 
 function riskKeyboard(size, name) {
   const toPct = usd => Math.round(usd / size * 100 * 1000) / 1000;
@@ -1897,8 +1910,8 @@ bot.on('text', async (ctx) => {
 
       if (size) {
         // ввод в долларах, в таблицу — % от размера аккаунта
-        if (value === null || value <= 0 || value > size * 0.1) {
-          await ctx.reply(`Не понял сумму. Введи риск в долларах, например 300 (не больше ${Math.round(size * 0.1)}$ — это 10% аккаунта)`);
+        if (value === null || value <= 0 || value > maxRiskUsd(size, name)) {
+          await ctx.reply(badRiskText(size, name));
           return;
         }
         state.accRiskUsd[name] = value;
@@ -1919,8 +1932,8 @@ bot.on('text', async (ctx) => {
       const value = parseNumber(text);
 
       if (size) {
-        if (value === null || value <= 0 || value > size * 0.1) {
-          await ctx.reply(`Не понял сумму. Введи риск в долларах, например 300 (не больше ${Math.round(size * 0.1)}$ — это 10% аккаунта)`);
+        if (value === null || value <= 0 || value > maxRiskUsd(size, name)) {
+          await ctx.reply(badRiskText(size, name));
           return;
         }
         await finishAddAccount(ctx, state, usdToRiskPct(value, size));

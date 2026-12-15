@@ -2,14 +2,16 @@
 
 // Новый счёт — только в КОНЕЦ списка и вместе с action addPropColumns: на позиции
 // колонок завязаны формулы, план и класс входа.
-var PROPS = ['Instant', '100k challenge', 'FundingPips', 'CFT', 'TFW'];
+var PROPS = ['Instant', '100k challenge', 'FundingPips', 'CFT', 'TFW', 'ЛД'];
 var PROP_DEFAULT_BALANCE = {
   'Instant': 50000,
   '100k challenge': 100000,
   'FundingPips': 100000,
   'CFT': 100000,
   // The Funded Way, Rapid PRO Way (instant funded) 100k — куплен 21.11.2026
-  'TFW': 100000
+  'TFW': 100000,
+  // Личный депозит, не проп: правил фирмы нет (с 15.12.2026)
+  'ЛД': 248
 };
 
 // Закрытые счета: их колонки и история в журнале остаются (на позиции колонок
@@ -1631,7 +1633,7 @@ function buildHeaders(sheet) {
   sheet.getRange(1, COL_GRADE).setValue('Оценка');
   sheet.getRange(1, COL_ACCOUNT_OLD).setValue('Аккаунты');
 
-  var colors = ['#1B5E20', '#0D47A1', '#4A148C', '#B71C1C', '#004D40'];
+  var colors = ['#1B5E20', '#0D47A1', '#4A148C', '#B71C1C', '#004D40', '#E65100'];
 
   for (var i = 0; i < PROPS.length; i++) {
     var c = propCols(i);
@@ -1811,7 +1813,7 @@ function buildStats(ss, tradesSheet) {
   var months = collectMonths(tradesSheet);
   if (months.length === 0) return 0;
 
-  var colors = ['#1B5E20', '#0D47A1', '#4A148C', '#B71C1C', '#004D40'];
+  var colors = ['#1B5E20', '#0D47A1', '#4A148C', '#B71C1C', '#004D40', '#E65100'];
 
   /* ---- Блок «Сейчас»: текущий баланс и текущий месяц по каждому пропу ---- */
 
