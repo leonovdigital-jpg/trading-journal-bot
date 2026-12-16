@@ -653,29 +653,14 @@ function redNewsToday(events, impacts, currencies, now) {
     .sort((a, b) => a.at - b.at);
 }
 
-// Утреннее сообщение (с 26.11.2026 — по просьбе пользователя только то, что меняется
-// день ото дня): новости, если они есть, — одной строкой каждая, актив первым; прочитан
-// ли календарь FundingPips; изменения правил, если они есть. Правила фирм, которые
-// одинаковы каждый день (CFT, Finotive, напоминание про отложки TFW), он уже помнит.
-// Молчания про сбои нет: не открылся календарь или не отработала проверка правил —
-// об этом строка всегда, иначе пустое место читалось бы как «всё спокойно».
-async function buildMorningDigest(now, canaryWarning) {
-  const weekday = new Intl.DateTimeFormat('ru-RU', { timeZone: 'Europe/Minsk', weekday: 'long' }).format(now);
-  const date = new Intl.DateTimeFormat('ru-RU', { timeZone: 'Europe/Minsk', day: '2-digit', month: '2-digit' }).format(now);
-  const currencies = [...new Set(ASSETS.flatMap(a => ASSET_CURRENCIES[a] || []))];
-  const lines = [`🌅 ${weekday[0].toUpperCase() + weekday.slice(1)}, ${date}`, ''];
-
-  let ff = null, ffError = null;
-  try { ff = await fetchForexFactory(); } catch (e) { ffError = e.message; }
-
+// Новости дня, запрещённые правилами пропов, — общий список для утреннего сообщения и
+// напоминаний за 30 минут: считаются в одном месте, чтобы не разошлись.
+// ff — выгрузка Forex Factory (null — не открылся), fp — календарь FundingPips с Мака.
+function collectNews(now, ff, fp) {
   const today = new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/Minsk' }).format(now);
+  const currencies = [...new Set(ASSETS.flatMap(a => ASSET_CURRENCIES[a] || []))];
   const fpFirm = FIRMS.find(f => f.ownCalendar === 'fundingpips');
   const tfwFirm = FIRMS.find(f => f.ownBlock === 'tfw');
-  let fp = null;
-  if (fpFirm) {
-    try { fp = await fetchFpCalendar(); } catch (e) { fp = { date: today, status: 'error', reason: `таблица не ответила (${e.message})` }; }
-  }
-  const nowHM = minskTime(now);
 
   // Одна новость — одна строка: те же время и валюта у разных календарей сливаются
   // (названия у FundingPips и Forex Factory разные при одном и том же релизе).
@@ -691,18 +676,18 @@ async function buildMorningDigest(now, canaryWarning) {
 
   // FundingPips — по своему календарю (метка Restricted). Не прочитан — запасной
   // вариант по красным Forex Factory, со значком ≈.
-  let fpLine = null, fpRead = false;
+  let fpLine = null, fpRead = false, fpUnsure = false;
   if (fpFirm) {
     const name = fpFirm.accounts[0];
-    digestFpKey = fp && fp.date === today ? fpKey(fp) : '';
     const st = fpCalendarLine(fp, today, currencies, name);
     if (st.final) {
       fpRead = true;
       const { lockSeen, restricted, mine } = fpEventsToday(fp, currencies);
       for (const e of (lockSeen ? restricted : mine)) put(e.time, e.currency, e.title, name);
-      fpLine = lockSeen || !mine.length
-        ? `✅ ${name}: календарь прочитан`
-        : `❓ ${name}: календарь прочитан, но метку Restricted не распознал — в списке все его события по твоим валютам`;
+      fpUnsure = !lockSeen && mine.length > 0;
+      fpLine = fpUnsure
+        ? `❓ ${name}: календарь прочитан, но метку Restricted не распознал — в списке все его события по твоим валютам`
+        : `✅ ${name}: календарь прочитан`;
     } else {
       fpLine = `${st.text} Пока по красным Forex Factory (≈).`;
     }
@@ -720,7 +705,34 @@ async function buildMorningDigest(now, canaryWarning) {
     }
   }
 
-  const list = [...events.values()].sort((a, b) => a.time.localeCompare(b.time));
+  return { list: [...events.values()].sort((a, b) => a.time.localeCompare(b.time)), fpLine, fpUnsure };
+}
+
+// Утреннее сообщение (с 26.11.2026 — по просьбе пользователя только то, что меняется
+// день ото дня): новости, если они есть, — одной строкой каждая, актив первым; прочитан
+// ли календарь FundingPips; изменения правил, если они есть. Правила фирм, которые
+// одинаковы каждый день (CFT, Finotive, напоминание про отложки TFW), он уже помнит.
+// Молчания про сбои нет: не открылся календарь или не отработала проверка правил —
+// об этом строка всегда, иначе пустое место читалось бы как «всё спокойно».
+async function buildMorningDigest(now, canaryWarning) {
+  const weekday = new Intl.DateTimeFormat('ru-RU', { timeZone: 'Europe/Minsk', weekday: 'long' }).format(now);
+  const date = new Intl.DateTimeFormat('ru-RU', { timeZone: 'Europe/Minsk', day: '2-digit', month: '2-digit' }).format(now);
+  const lines = [`🌅 ${weekday[0].toUpperCase() + weekday.slice(1)}, ${date}`, ''];
+
+  let ff = null, ffError = null;
+  try { ff = await fetchForexFactory(); } catch (e) { ffError = e.message; }
+
+  const today = new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/Minsk' }).format(now);
+  const fpFirm = FIRMS.find(f => f.ownCalendar === 'fundingpips');
+  const tfwFirm = FIRMS.find(f => f.ownBlock === 'tfw');
+  let fp = null;
+  if (fpFirm) {
+    try { fp = await fetchFpCalendar(); } catch (e) { fp = { date: today, status: 'error', reason: `таблица не ответила (${e.message})` }; }
+  }
+  const nowHM = minskTime(now);
+
+  digestFpKey = fp && fp.date === today ? fpKey(fp) : '';
+  const { list, fpLine } = collectNews(now, ff, fp);
   const windows = [];
   if (list.length) {
     lines.push(`🔴 Новости, запрещённые правилами пропов:`);
@@ -951,8 +963,118 @@ function startForexFactoryRefresh() {
   ffTimer.unref();
 }
 
+// Напоминание за 30 минут до новости (просьба пользователя 16.12.2026): какие активы
+// задевает и окно, в которое на пропах нельзя входить. Список тот же, что утром, но
+// перечитывается в течение дня: календарь FundingPips Мак часто дочитывает позже.
+//
+// Окно у TFW и FundingPips одно: ±5 минут, у речей — всё событие + 5 минут (tfwWindow).
+// У CFT, Finotive и личного депозита окна нет — поэтому их в напоминании нет.
+const REMIND_BEFORE_MIN = 30;
+const REMIND_TICK = 60 * 1000;
+const REMIND_REFRESH = 10 * 60 * 1000;                 // таблицу чаще не дёргаем
+const REMIND_FF_MAX_AGE = 3.5 * 3600 * 1000;           // Forex Factory обновляет фоновый таймер
+const REMIND_SENT_FILE = process.env.REMIND_SENT_FILE || `${__dirname}/news-reminded.json`;
+let remindPlan = null;                                 // { day, at, list, noData }
+let remindTimer = null, remindBusy = false;
+
+// Отправленное — на диске: перезапуск бота не должен ни повторить, ни потерять.
+function remindedToday(day) {
+  try {
+    const d = JSON.parse(require('fs').readFileSync(REMIND_SENT_FILE, 'utf8'));
+    return d.day === day ? d.keys : [];
+  } catch (e) { return []; }
+}
+function markReminded(day, keys) {
+  try {
+    require('fs').writeFileSync(REMIND_SENT_FILE, JSON.stringify({ day, keys: [...new Set([...remindedToday(day), ...keys])] }));
+  } catch (e) { console.error('Не смог отметить напоминание:', e.message); }
+}
+
+// Для напоминаний хватает копии с диска — лишний запрос к Forex Factory грозит отказом 429.
+async function forexFactoryForReminder() {
+  try {
+    const c = JSON.parse(require('fs').readFileSync(FF_CACHE_FILE, 'utf8'));
+    if (Date.now() - c.at < REMIND_FF_MAX_AGE && Array.isArray(c.events)) return c.events;
+  } catch (e) { /* копии нет — спросим сайт */ }
+  return fetchForexFactory();
+}
+
+function newsForReminder(now, ff, fp) {
+  const { list, fpUnsure } = collectNews(now, ff, fp);
+  const today = new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/Minsk' }).format(now);
+  return list
+    // Метку Restricted не распознали — в списке все события FundingPips подряд, даже
+    // мелкие. Напоминать о каждом нельзя, оставляем только красные Forex Factory.
+    .filter(e => !fpUnsure || e.at)
+    // У событий из календаря FundingPips есть только минское время (Минск — всегда UTC+3).
+    .map(e => ({ ...e, at: e.at || new Date(`${today}T${e.time}:00+03:00`) }))
+    .filter(e => !isNaN(e.at));
+}
+
+// Новости одного времени — одним сообщением.
+function reminderText(group, now) {
+  const left = Math.max(1, Math.round((group[0].at - now) / 60000));
+  const lines = [`⏰ Осторожно, новости в ${group[0].time} — через ${left} мин`, ''];
+  for (const e of group) {
+    const assets = ASSETS.filter(a => (ASSET_CURRENCIES[a] || []).includes(e.currency));
+    const w = tfwWindow(e.at, e.titles, e.currency);
+    const span = `${minskTime(w.from)}–${w.speech ? '~' : ''}${minskTime(w.to)}`;
+    lines.push(
+      `⛔ ${assets.join(', ')} — ${e.currency} ${e.titles.slice(0, 2).join(' / ')}`,
+      `🚫 Не входить ${span}: ${e.firms.join(', ')}` + (w.speech ? ` (${w.what} + 5 мин, следи за окончанием)` : '')
+    );
+  }
+  if (group.some(e => e.firms.some(f => f.endsWith('≈')))) {
+    lines.push('', '≈ календарь FundingPips сегодня не прочитан, время по Forex Factory');
+  }
+  return lines.join('\n');
+}
+
+async function remindNews(now = new Date()) {
+  if (remindBusy || isWeekendInMinsk(now)) return;
+  const chatId = adminChatId();
+  if (!chatId) return;
+  remindBusy = true;
+  try {
+    const day = minskDay(now);
+    if (!remindPlan || remindPlan.day !== day || now - remindPlan.at >= REMIND_REFRESH) {
+      let ff = null, fp = null, fpFailed = false;
+      try { ff = await forexFactoryForReminder(); } catch (e) { console.error('Напоминания, Forex Factory:', e.message); }
+      try { fp = await fetchFpCalendar(); } catch (e) { fpFailed = true; console.error('Напоминания, календарь FundingPips:', e.message); }
+      // Источник не ответил — держим прежний план на сегодня, а не теряем новости.
+      const old = remindPlan && remindPlan.day === day && !remindPlan.noData ? remindPlan : null;
+      if (ff && (!fpFailed || !old)) remindPlan = { day, at: now, list: newsForReminder(now, ff, fp) };
+      else if (old) old.at = now;
+      else {
+        remindPlan = { day, at: now, noData: true, list: fp ? newsForReminder(now, null, fp) : [] };
+        // Молчание читалось бы как «новостей нет» — говорим один раз за день.
+        if (!remindedToday(day).includes('нет данных')) {
+          await bot.telegram.sendMessage(chatId, '❓ Forex Factory не открылся — напоминания о новостях могут не прийти, проверь календарь сам');
+          markReminded(day, ['нет данных']);
+        }
+      }
+    }
+
+    const sent = remindedToday(day);
+    const key = e => `${e.time}|${e.currency}`;
+    const due = remindPlan.list.filter(e =>
+      e.at > now && e.at - now <= REMIND_BEFORE_MIN * 60000 && !sent.includes(key(e)));
+    for (const time of [...new Set(due.map(e => e.time))]) {
+      const group = due.filter(e => e.time === time);
+      await bot.telegram.sendMessage(chatId, reminderText(group, now), { disable_web_page_preview: true });
+      markReminded(day, group.map(key));
+    }
+  } finally { remindBusy = false; }
+}
+
 function startWatchdog() {
   startForexFactoryRefresh();
+  if (!remindTimer) {
+    remindTimer = setInterval(() => {
+      remindNews().catch(e => console.error('Напоминание о новостях:', e.message));
+    }, REMIND_TICK);
+    remindTimer.unref();
+  }
   if (!reportsTimer) {
     reportsTimer = setInterval(() => {
       deliverReports().catch(() => {});
@@ -2451,7 +2573,7 @@ module.exports = {
   parseNumber, fmtMoney, fmtPct, fmtRR, formatStats, usdToRiskPct, detectSession, restoreStates,
   checkWorker, notifyAdmin, runCanary, maybeRunCanary, fetchPropInfo, startPropInfo,
   buildMorningDigest, redNewsToday, tfwWindow, assetsHit, loadRulesCards, riskKeyboard, isWeekendInMinsk, FIRMS,
-  fpCalendarLine, fpEventsToday, announceFpCalendar,
+  fpCalendarLine, fpEventsToday, announceFpCalendar, remindNews, reminderText,
   lookupAvoidingBad, markBadIp
 };
 
