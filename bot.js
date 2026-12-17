@@ -257,7 +257,7 @@ async function symbolFromLink(link) {
     const r = await axios.get(link, { timeout: 15000, headers: { 'User-Agent': 'Mozilla/5.0' } });
     const title = String(r.data).match(/<title>([\s\S]*?)<\/title>/i);
     if (!title) return null;
-    const m = title[1].match(/([A-Z][A-Z0-9_]*:[A-Z0-9_.]+)/);
+    const m = title[1].match(/([A-Z][A-Z0-9_]*:[A-Z0-9_.]+!?)/);
     return m ? m[1] : null;
   } catch (error) {
     console.error('Symbol fetch error:', error.message);

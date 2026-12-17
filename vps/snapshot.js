@@ -152,6 +152,37 @@ async function getPage() {
   return page;
 }
 
+// Разметка живёт не только на символе, но и в шаблоне графика (layout). Золото с
+// 17.12.2026 пользователь размечает в отдельном шаблоне GOLD на COMEX:GC1!: в основном
+// шаблоне тот же символ открывается, но без его уровней и позиции. Символы, которых
+// здесь нет, снимаются в основной вкладке (eur_usd).
+const LAYOUTS = Object.assign({ "COMEX:GC1!": "npRkMYm8" }, JSON.parse(process.env.LAYOUTS || "{}"));
+
+// Чужой шаблон открываем отдельной вкладкой, а основную не трогаем: если съёмка
+// упадёт посередине, остальные пары не окажутся в шаблоне золота.
+async function openLayout(mainPage, id) {
+  const page = await mainPage.context().newPage();
+  try {
+    page.on("dialog", d => d.dismiss().catch(() => {}));
+    await page.goto(`https://www.tradingview.com/chart/${id}/`, { waitUntil: "domcontentloaded", timeout: 60000 });
+    await page.locator("#header-toolbar-symbol-search").waitFor({ timeout: 45000 });
+    await page.waitForTimeout(6000);                     // рисунки подгружаются после свечей
+    return page;
+  } catch (e) {
+    await page.close().catch(() => {});
+    throw e;
+  }
+}
+
+async function chartState(page) {
+  return page.evaluate(() => {
+    try {
+      const ch = window.TradingViewApi.activeChart();
+      return { symbol: ch.symbol(), resolution: ch.resolution() };
+    } catch (e) { return null; }
+  });
+}
+
 async function setSymbol(page, symbol) {
   await page.locator("#header-toolbar-symbol-search").click();
   await page.waitForTimeout(500);
@@ -319,11 +350,30 @@ async function isLoggedIn(page) {
 }
 
 async function takeSnapshots(symbols, opts = {}) {
+  const layout = LAYOUTS[symbols[0]];
+  if (!layout) return shoot(await getPage(), symbols, opts);
+
+  const mainPage = await getPage();
+  const page = await openLayout(mainPage, layout);
+  try {
+    // Шаблон пользователь держит открытым у себя — возвращаем его символ и таймфрейм.
+    const before = await chartState(page);
+    const out = await shoot(page, symbols, Object.assign({}, opts, {
+      restoreSymbol: before ? before.symbol : symbols[0],
+      restoreInterval: before ? before.resolution : "60"
+    }));
+    await page.waitForTimeout(3000);                     // автосохранение шаблона
+    return out;
+  } finally {
+    await page.close().catch(() => {});
+    await mainPage.bringToFront().catch(() => {});
+  }
+}
+
+async function shoot(page, symbols, opts) {
   const tfs = (opts.tfs && opts.tfs.length ? opts.tfs : DEFAULT_TFS)
     .filter(t => TF_KEYS[t]);
   if (!tfs.length) throw new Error("не знаю таких таймфреймов");
-
-  const page = await getPage();
 
   await page.getByRole("button", { name: "Don`t need" }).click({ timeout: 2000 }).catch(() => {});
   await page.keyboard.press("Escape").catch(() => {});
@@ -426,7 +476,7 @@ async function takeSnapshots(symbols, opts = {}) {
   // Иначе приложение на Mac и телефоне откроется на DXY 1d — чужое состояние.
   if (opts.restoreSymbol) {
     await setSymbol(page, opts.restoreSymbol).catch(() => {});
-    await setInterval_(page, pane, "5").catch(() => {});
+    await setInterval_(page, pane, opts.restoreInterval || "5").catch(() => {});
     await page.keyboard.press("Alt+r").catch(() => {});
   }
 
