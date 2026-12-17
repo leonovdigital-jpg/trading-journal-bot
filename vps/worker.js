@@ -58,7 +58,7 @@ app.post("/snapshots", async (req, res) => {
       // Сервис поднимется сам за несколько секунд, поэтому один раз ждём и повторяем,
       // чтобы бот вообще не узнал о заминке.
       const shotOpts = {
-        tfs: tfs, restoreSymbol: symbol, todayOnly: todayOnly,
+        tfs: tfs, todayOnly: todayOnly,
         tfsBySymbol: dxy ? { [dxy]: dxyTfs } : null
       };
 

@@ -28,6 +28,10 @@ process.on("uncaughtException",  err => console.log("проигнорирова�
     ]
   });
 
+  // С сервера шаблоны пользователя не сохраняем никогда. Эта вкладка открыта сутками и
+  // помнит старые настройки: 17.12 в шаблон вернулся фон, который пользователь убрал.
+  await ctx.route(/tradingview\.com\/api\/v1\/charts\/save/, r => r.abort());
+
   ctx.on("page", p => p.on("dialog", d => d.dismiss().catch(() => {})));
 
   const page = ctx.pages()[0] || await ctx.newPage();

@@ -154,15 +154,35 @@ async function getPage() {
 
 // Разметка живёт не только на символе, но и в шаблоне графика (layout): в чужом шаблоне
 // тот же символ открывается без уровней и позиции пользователя. По умолчанию всё, включая
-// золото, снимается в основной вкладке (eur_usd). Если какой-то символ размечается в
-// другом шаблоне — LAYOUTS='{"COMEX:GC1!":"npRkMYm8"}' (это был шаблон GOLD, 17.12.2026).
+// золото, снимается в eur_usd. Если какой-то символ размечается в другом шаблоне —
+// LAYOUTS='{"COMEX:GC1!":"npRkMYm8"}' (это был шаблон GOLD, 17.12.2026).
+const DEFAULT_LAYOUT = process.env.DEFAULT_LAYOUT || "cuIEk8aJ";
 const LAYOUTS = JSON.parse(process.env.LAYOUTS || "{}");
 
-// Чужой шаблон открываем отдельной вкладкой, а основную не трогаем: если съёмка
-// упадёт посередине, остальные пары не окажутся в шаблоне золота.
+const SAVE_LAYOUT_URL = /tradingview\.com\/api\/v1\/charts\/save/;
+
+// Голубая заливка электронной сессии на фьючерсах (GC1!). Пользователь её убрал, но его
+// шаблон открыт в нескольких вкладках, и старая копия может вернуть заливку обратно.
+// Меняем только в своей вкладке, в шаблон это не попадает.
+async function hideSessionBackground(page) {
+  return page.evaluate(() => {
+    try {
+      window.TradingViewApi.activeChart().chartModel().sessions().properties().childs()
+        .sessionHighlight.childs().backgrounds.childs().electronic.childs()
+        .color.setValue("rgba(41, 98, 255, 0)");
+      return true;
+    } catch (e) { return false; }
+  });
+}
+
+// Шаблон на каждую съёмку открываем заново, отдельной вкладкой. Постоянная вкладка живёт
+// с ночного перезапуска: рисунки в неё приходят на лету, а настройки графика — нет
+// (17.12: пользователь убрал фон сессий, а на снимках он остался).
 async function openLayout(mainPage, id) {
   const page = await mainPage.context().newPage();
   try {
+    // Съёмщик только смотрит: сохранение шаблона с сервера затёрло бы настройки пользователя.
+    await page.route(SAVE_LAYOUT_URL, r => r.abort());
     page.on("dialog", d => d.dismiss().catch(() => {}));
     await page.goto(`https://www.tradingview.com/chart/${id}/`, { waitUntil: "domcontentloaded", timeout: 60000 });
     await page.locator("#header-toolbar-symbol-search").waitFor({ timeout: 45000 });
@@ -350,20 +370,12 @@ async function isLoggedIn(page) {
 }
 
 async function takeSnapshots(symbols, opts = {}) {
-  const layout = LAYOUTS[symbols[0]];
-  if (!layout) return shoot(await getPage(), symbols, opts);
-
+  const layout = LAYOUTS[symbols[0]] || DEFAULT_LAYOUT;
   const mainPage = await getPage();
   const page = await openLayout(mainPage, layout);
   try {
-    // Шаблон пользователь держит открытым у себя — возвращаем его символ и таймфрейм.
-    const before = await chartState(page);
-    const out = await shoot(page, symbols, Object.assign({}, opts, {
-      restoreSymbol: before ? before.symbol : symbols[0],
-      restoreInterval: before ? before.resolution : "60"
-    }));
-    await page.waitForTimeout(3000);                     // автосохранение шаблона
-    return out;
+    // Возвращать символ и таймфрейм не нужно: вкладка закроется, а сохранение запрещено.
+    return await shoot(page, symbols, opts);
   } finally {
     await page.close().catch(() => {});
     await mainPage.bringToFront().catch(() => {});
@@ -402,10 +414,15 @@ async function shoot(page, symbols, opts) {
   try {
   for (const symbol of symbols) {
     await setSymbol(page, symbol);
+    if (!await hideSessionBackground(page).catch(() => false)) console.log("фон сессии не убрался:", symbol);
     notesHidden = await setBlueNotes(page, false).catch(() => []);
 
     // План сделки читаем только по основному инструменту: на DXY позиции нет.
+    // Читаем на 5 минутах: на дневке время рисунков округляется до дня, и из двух
+    // позиций за день нельзя понять, какая последняя.
     if (symbol === symbols[0]) {
+      const state = await chartState(page);
+      if (!state || state.resolution !== "5") await setInterval_(page, pane, "5");
       out.position = await readPosition(page).catch(() => null);
     }
 
@@ -470,14 +487,6 @@ async function shoot(page, symbols, opts) {
     }
     // Памятки возвращаем, пока ещё на этом символе: рисунки другого символа не видны.
     if (notesHidden.length) { await setBlueNotes(page, true, notesHidden).catch(() => {}); notesHidden = []; }
-  }
-
-  // Возвращаем график туда, где работает пользователь: его символ на 5 минутах.
-  // Иначе приложение на Mac и телефоне откроется на DXY 1d — чужое состояние.
-  if (opts.restoreSymbol) {
-    await setSymbol(page, opts.restoreSymbol).catch(() => {});
-    await setInterval_(page, pane, opts.restoreInterval || "5").catch(() => {});
-    await page.keyboard.press("Alt+r").catch(() => {});
   }
 
   return out;
