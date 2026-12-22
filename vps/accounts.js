@@ -17,14 +17,20 @@ const ACCOUNTS = [
   {
     account: 'FundingPips', firm: 'FundingPips', size: '100 000 $',
     plan: '2 Step Flex', stage: 'Evaluation (позже будет Master — правила Master тоже нужны, отдельным блоком)',
-    bought: 'в сентябре 2026',
+    // Куплен до 15.09.2026 (в журнале с этой даты есть сделки на нём). Справка FundingPips:
+    // 2 Step Flex, купленные до 28.09.2026, живут по статье «Legacy 2 Step Flex» — там цель
+    // Phase 2 6% вместо 8% и Profit Concentration Policy. До 22.12.2026 памятка собиралась по
+    // новой статье и писала «в Evaluation режущих правил нет» — это неверно для его счёта.
+    bought: 'до 15.09.2026 — значит, действуют правила Legacy 2 Step Flex (для купленных до 28.09.2026), а не новой 2 Step Flex',
     // Варианты и надстройки, которые у него есть / которых нет. Правки только про то, чего у него
     // нет, не присылаем (11.12.2026: пришла правка про выплату On Demand 100% — «нахер мне правила
     // счетов, которых у меня нет»).
     options: 'выплаты на Master — раз в 14 дней (Bi-Weekly). НЕТ: выплаты 100% по запросу (On Demand) и надстройки Swing',
     // Статьи, где лежат правила этой модели. Всё остальное в справке — про другие модели.
-    pick: a => /^(2 Step Flex|News Trading & Weekend Holding|Responsible Trading Policy|Trade Copier|Reward Methods|Understanding Trading Mechanics|Master Account Setup)$/i.test(a.title),
-    note: 'Поддержка FundingPips: правила счёта определяются датой покупки.',
+    pick: a => /^(Legacy 2 Step Flex|News Trading & Weekend Holding|Responsible Trading Policy|Trade Copier|Reward Methods|Understanding Trading Mechanics|Master Account Setup)$/i.test(a.title),
+    // Profit Concentration не закрывает счёт и не режет прибыль, поэтому сборщик памятки
+    // его выкидывал, а пользователь им руководствуется (22.12.2026: «тейк не больше 6 000»).
+    note: 'Поддержка FundingPips: правила счёта определяются датой покупки. Обязательно включи Profit Concentration Policy отдельным разделом «УСЛОВИЕ ВЫПЛАТЫ» с суммами для 100 000 $ по каждой фазе и с тем, что считается одной идеей: она не закрывает счёт, но добавляет условие к каждой выплате на Master.',
     notMine: () => false            // pick и так перечисляет статьи поимённо
   },
   {
