@@ -1102,6 +1102,8 @@ function startWatchdog() {
 //   LO   — с открытия Лондона, 08:00 по Лондону  (сейчас 10:00 по Минску)
 //   NY   — с начала Нью-Йорка, 08:00 по Нью-Йорку (сейчас 15:00)
 //   NYSE — со звонка биржи, 09:30 по Нью-Йорку, до закрытия в 16:00 (сейчас 16:30)
+//   Asia — с открытия Токио, 09:00 по Токио (03:00 по Минску), до открытия Лондона.
+//          Золото пользователь торгует и в Азию (просьба 22.12.2026). Токио часы не переводит.
 //
 // Вне этих окон (раннее утро, вечер после закрытия, выходные) бот не угадывает — спрашивает.
 function minutesIn(date, timeZone) {
@@ -1115,6 +1117,11 @@ function minutesIn(date, timeZone) {
 function detectSession(date = new Date()) {
   const ny = minutesIn(date, 'America/New_York');
   const lo = minutesIn(date, 'Europe/London');
+  const tk = minutesIn(date, 'Asia/Tokyo');
+
+  // Азию проверяем до выходных по Нью-Йорку: утро понедельника в Токио — это ещё
+  // воскресенье в Нью-Йорке.
+  if (!['Sat', 'Sun'].includes(tk.weekday) && tk.minutes >= 9 * 60 && lo.minutes < 8 * 60) return 'Asia';
 
   if (ny.weekday === 'Sat' || ny.weekday === 'Sun') return null;
 
@@ -1349,6 +1356,7 @@ async function askRiskForNext(ctx, state) {
 function sessionKeyboard() {
   return {
     inline_keyboard: [
+      [{ text: 'Asia', callback_data: 'session_Asia' }],
       [{ text: 'LO', callback_data: 'session_LO' }],
       [{ text: 'NY', callback_data: 'session_NY' }],
       [{ text: 'NYSE', callback_data: 'session_NYSE' }]
