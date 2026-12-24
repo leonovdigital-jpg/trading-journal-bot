@@ -1064,7 +1064,7 @@ const REPORT_HHMM = process.env.REPORT_HHMM || '08:30';
 const REPORT_LAST_HHMM = '12:00';                      // бот лежал утром — досылаем до полудня
 const REPORT_SENT_FILE = process.env.REPORT_SENT_FILE || `${__dirname}/report-reminded.txt`;
 const REPORT_DIR = process.env.REPORT_DIR || `${__dirname}/reports`;
-const REPORT_ACCOUNTS = ['FundingPips', 'CFT', 'TFW'];
+const REPORT_ACCOUNTS = ['FundingPips', 'CFT', 'TFW', 'ЛД'];
 const REPORT_MAX_BYTES = 10 * 1024 * 1024;
 let reportBusy = false;
 
@@ -1072,8 +1072,9 @@ function reportReminderText(now) {
   const monday = new Intl.DateTimeFormat('en-US', { timeZone: 'Europe/Minsk', weekday: 'short' }).format(now) === 'Mon';
   const day = new Date(now.getTime() - (monday ? 3 : 1) * 86400000);
   const date = new Intl.DateTimeFormat('ru-RU', { timeZone: 'Europe/Minsk', day: '2-digit', month: '2-digit' }).format(day);
-  return `📎 Скинь отчёты из терминалов за ${monday ? 'пятницу' : 'вчера'}, ${date}: ${REPORT_ACCOUNTS.join(', ')}.\n\n` +
-    'Просто отправь файлы сюда. На каком счёте не торговал — пропусти.';
+  return `📎 Скинь скрины сделок за ${monday ? 'пятницу' : 'вчера'}, ${date}: ${REPORT_ACCOUNTS.join(', ')}.\n\n` +
+    'В терминале: История → Сделки. Скрины отправь Claude в чат и подпиши счёт: он сверит их с журналом и спросит про пропущенное. ' +
+    'На каком счёте не торговал — пропусти.\n\nФайл отчёта с компьютера можно прислать прямо сюда.';
 }
 
 async function remindReport(now = new Date()) {
