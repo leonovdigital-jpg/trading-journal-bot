@@ -4,10 +4,9 @@ const RULES = {
   FundingPips: { plan: 'Legacy 2 Step Flex · Phase 1', floor: 88000, goal: 110000, day: '4%', note: 'Одна идея не больше 6 000$ прибыли, иначе на Master ужесточат условия выплаты.' },
   CFT: { plan: '2-Phase · Phase 1', floor: 90000, goal: 108000, day: '5%' },
   TFW: { plan: 'Rapid PRO Way', floor: 97000, atLeast: true, day: '3%', note: 'Порог поднимается за балансом, но не выше 97 000$. Показан худший случай; точный порог — в кабинете TFW.' },
-  Instant: { plan: 'Finotive Instant Lite', day: '3%', note: 'Макс. просадка 6%. Точный порог закрытия смотри в кабинете Finotive.' },
   'ЛД': { plan: 'личный депозит' }
 };
-const ORDER = ['FundingPips', 'CFT', 'TFW', 'Instant', 'ЛД'];
+const ORDER = ['FundingPips', 'CFT', 'TFW', 'ЛД'];
 const GRADES = ['A', 'A (-)', 'B', 'C', 'Слив'], NONE = 'не указано';
 const PER = { w: 'Неделя', m: 'Месяц', q: '3 месяца', a: 'Всё время', c: 'Даты' };
 const MON = ['январь', 'февраль', 'март', 'апрель', 'май', 'июнь', 'июль', 'август', 'сентябрь', 'октябрь', 'ноябрь', 'декабрь'];

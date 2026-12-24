@@ -6,8 +6,8 @@
 //           пользователь просил не писать (16.11.2026: «зачем мне инфа не по моему
 //           аккаунту?» — пришла правка про EXP 001, 1-Step, а у него 2 Step Flex).
 
-// Счета пользователя. Типы подтвердил пользователь 13.11.2026: Instant — Lite.
-// 100k challenge (Finotive Two Step) закрыт 19.11.2026 — из списка убран. Явно просим не включать чужие варианты: иначе памятка
+// Счета пользователя. Счета Finotive закрыты: 100k challenge 19.11.2026, Instant 24.12.2026.
+// Явно просим не включать чужие варианты: иначе памятка
 // раздувается правилами, которые к счёту не относятся.
 // The Funded Way: статьи про другие модели фирмы. «Rapid PRO Way» сюда не попадает:
 // «Rapid Way» требует пробел между словами, «Pro Way» — без «Rapid» перед ним.
@@ -32,14 +32,6 @@ const ACCOUNTS = [
     // его выкидывал, а пользователь им руководствуется (22.12.2026: «тейк не больше 6 000»).
     note: 'Поддержка FundingPips: правила счёта определяются датой покупки. Обязательно включи Profit Concentration Policy отдельным разделом «УСЛОВИЕ ВЫПЛАТЫ» с суммами для 100 000 $ по каждой фазе и с тем, что считается одной идеей: она не закрывает счёт, но добавляет условие к каждой выплате на Master.',
     notMine: () => false            // pick и так перечисляет статьи поимённо
-  },
-  {
-    account: 'Instant', firm: 'Finotive', size: '50 000 $',
-    plan: 'Instant Funding Lite (именно Lite — правила Standard и Pro не включай)', stage: 'funded',
-    bought: 'до 15.09.2026',
-    pick: a => /instant|prohibited|news|straddl|hedg|copier|expert advisor|scalping|high-frequency|liquidity|consistency|drawdown|breach|strike|reward payment|payout|profit concentration|over-sizing|inactiv|weekend|terms|rules/i.test(a.title + ' ' + a.url),
-    note: 'Поддержка Finotive 13.11.2026: правила из Terms действуют на этот счёт, включая 7.15 Profit Concentration и 7.9 News Straddling; новые правила в Terms помечаются как новые. FAQ и Terms описывают одно и то же. Оговорку про дату покупки не пиши.',
-    notMine: a => /standard|\bpro\b|one[- ]?step|1-step|two[- ]?step|2-step|solo|challenge/i.test(a.title) && !/lite/i.test(a.title)
   },
   {
     // Куплен 20.11.2026. Источник — две страницы (FAQ и Terms) на все программы сразу,

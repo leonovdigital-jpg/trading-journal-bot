@@ -185,7 +185,7 @@ function newRequestId() {
 
 // Список пропов живёт в Apps Script (PROPS) — бот берёт его оттуда,
 // чтобы не держать две копии. Fallback на случай недоступности Sheets.
-const DEFAULT_PROPS = ['Instant', 'FundingPips', 'CFT', 'TFW', 'ЛД'];
+const DEFAULT_PROPS = ['FundingPips', 'CFT', 'TFW', 'ЛД'];
 let propsCache = null;
 // Размеры аккаунтов (лист Props) — база для пересчёта риска $ → %.
 // После пройденного челленджа размер меняется строкой в Props, поэтому держать их
@@ -456,9 +456,7 @@ const ASSET_CURRENCIES = {
 //   роли не играет. Страница fundingpips.com/economic-calendar закрыта защитой Vercel
 //   от автоматических браузеров — и с сервера, и отсюда. Обходить её не стали.
 //   Поэтому Forex Factory — подсказка, а сверять надо по их ссылке.
-// Finotive (счёт Instant; 100k challenge закрыт 19.11.2026): на сайте фирмы окна вокруг новостей
-//   не нашлось; сторонние обзоры пишут, что окна нет, но запрещён «news straddling».
-//   Ответа фирмы пока нет.
+// Finotive здесь нет: счета закрыты (100k 19.11.2026, Instant 24.12.2026).
 const FIRMS = [
   // Только валюты активов, а не все. Правило в справке FundingPips — «новость по
   // затронутой валюте»; первый сотрудник поддержки сказал, что UK100 — это GBP. Второй
@@ -470,12 +468,6 @@ const FIRMS = [
   { name: 'FundingPips', accounts: ['FundingPips'], calendar: 'Forex Factory', source: 'forexfactory', impacts: ['High'],
     ownCalendar: 'fundingpips',
     mark: '≈', note: 'FundingPips считает только свой календарь (метка Restricted), Forex Factory может расходиться — сверь: https://fundingpips.com/economic-calendar' },
-  // Finotive (справка, статьи 897 и 952, и ответ поддержки 13.11.2026): торговать на
-  // новостях можно на всех этапах. Запрещён только news straddling — встречные или
-  // хеджирующие позиции на том же/связанном инструменте за 15 минут до и после красных
-  // и жёлтых новостей Forex Factory. Обычную сделку в одну сторону новость не делает
-  // нарушением, а пользователю нужно только то, за что наказывают, — поэтому списка
-  // новостей для Finotive нет, только одна строка с правилом.
   // Crypto Fund Trader (счёт CFT, 2-Phase 100k, куплен 20.11.2026): FAQ — «News trading
   // is allowed»; окно ±2 мин только у программы Ascend. Ловушка — не новости, а хедж
   // (Terms 7.1). Пункт про чужие идеи из строки убран по просьбе пользователя 22.11.2026.
@@ -490,9 +482,7 @@ const FIRMS = [
   // папка (поддержка, 22.11.2026). Отложка, выставленная ДО окна и сработавшая внутри, —
   // не нарушение; ставить, менять и удалять отложки внутри окна нельзя. Окно — tfwWindow, в утреннем сообщении — в строке новости.
   { name: 'The Funded Way', accounts: ['TFW'], calendar: 'Forex Factory', source: 'forexfactory', impacts: ['High'],
-    ownBlock: 'tfw' },
-  { name: 'Finotive', accounts: ['Instant'], noNewsWindow: true,
-    rule: 'новости не ограничены. Нельзя только встречные или хедж-позиции ±15 мин от красных и жёлтых новостей Forex Factory' }
+    ownBlock: 'tfw' }
 ];
 
 // Forex Factory ограничивает частоту запросов и отвечает 429, если его дёргать
@@ -711,7 +701,7 @@ function collectNews(now, ff, fp) {
 // Утреннее сообщение (с 26.11.2026 — по просьбе пользователя только то, что меняется
 // день ото дня): новости, если они есть, — одной строкой каждая, актив первым; прочитан
 // ли календарь FundingPips; изменения правил, если они есть. Правила фирм, которые
-// одинаковы каждый день (CFT, Finotive, напоминание про отложки TFW), он уже помнит.
+// одинаковы каждый день (CFT, напоминание про отложки TFW), он уже помнит.
 // Молчания про сбои нет: не открылся календарь или не отработала проверка правил —
 // об этом строка всегда, иначе пустое место читалось бы как «всё спокойно».
 async function buildMorningDigest(now, canaryWarning) {
@@ -968,7 +958,7 @@ function startForexFactoryRefresh() {
 // перечитывается в течение дня: календарь FundingPips Мак часто дочитывает позже.
 //
 // Окно у TFW и FundingPips одно: ±5 минут, у речей — всё событие + 5 минут (tfwWindow).
-// У CFT, Finotive и личного депозита окна нет — поэтому их в напоминании нет.
+// У CFT и личного депозита окна нет — поэтому их в напоминании нет.
 const REMIND_BEFORE_MIN = 30;
 const REMIND_TICK = 60 * 1000;
 const REMIND_REFRESH = 10 * 60 * 1000;                 // таблицу чаще не дёргаем
@@ -1067,11 +1057,69 @@ async function remindNews(now = new Date()) {
   } finally { remindBusy = false; }
 }
 
+// Отчёты из терминалов (просьба пользователя 24.12.2026): утром до 9 просим файл за прошлый
+// торговый день. К счетам никто не подключается — пользователь сам сохраняет отчёт и кидает его
+// сюда. Пока только складываем файлы: разбор пишется по настоящим образцам, а не по догадке.
+const REPORT_HHMM = process.env.REPORT_HHMM || '08:30';
+const REPORT_LAST_HHMM = '12:00';                      // бот лежал утром — досылаем до полудня
+const REPORT_SENT_FILE = process.env.REPORT_SENT_FILE || `${__dirname}/report-reminded.txt`;
+const REPORT_DIR = process.env.REPORT_DIR || `${__dirname}/reports`;
+const REPORT_ACCOUNTS = ['FundingPips', 'CFT', 'TFW'];
+const REPORT_MAX_BYTES = 10 * 1024 * 1024;
+let reportBusy = false;
+
+function reportReminderText(now) {
+  const monday = new Intl.DateTimeFormat('en-US', { timeZone: 'Europe/Minsk', weekday: 'short' }).format(now) === 'Mon';
+  const day = new Date(now.getTime() - (monday ? 3 : 1) * 86400000);
+  const date = new Intl.DateTimeFormat('ru-RU', { timeZone: 'Europe/Minsk', day: '2-digit', month: '2-digit' }).format(day);
+  return `📎 Скинь отчёты из терминалов за ${monday ? 'пятницу' : 'вчера'}, ${date}: ${REPORT_ACCOUNTS.join(', ')}.\n\n` +
+    'Просто отправь файлы сюда. На каком счёте не торговал — пропусти.';
+}
+
+async function remindReport(now = new Date()) {
+  if (reportBusy || isWeekendInMinsk(now)) return;
+  const at = s => { const [h, m] = s.split(':').map(Number); return h * 60 + m; };
+  const minutes = minutesIn(now, 'Europe/Minsk').minutes;
+  if (minutes < at(REPORT_HHMM) || minutes > at(REPORT_LAST_HHMM)) return;
+  const fs = require('fs'), day = minskDay(now);
+  try { if (fs.readFileSync(REPORT_SENT_FILE, 'utf8').trim() === day) return; } catch (e) { /* ещё не слали */ }
+  const chatId = adminChatId();
+  if (!chatId) return;
+  reportBusy = true;
+  try {
+    await bot.telegram.sendMessage(chatId, reportReminderText(now));
+    fs.writeFileSync(REPORT_SENT_FILE, day);
+  } finally { reportBusy = false; }
+}
+
+bot.on('document', async (ctx) => {
+  if (ctx.chat.id !== adminChatId()) return;           // чужие файлы на диск не пишем
+  const doc = ctx.message.document;
+  const name = String(doc.file_name || 'report').replace(/[^\p{L}\p{N}._-]+/gu, '_').slice(-80);
+  if (!/\.(html?|xlsx?|xml|csv|pdf)$/i.test(name)) {
+    await ctx.reply('❓ Это не похоже на отчёт. Жду файл HTML, Excel, CSV или PDF из терминала.');
+    return;
+  }
+  if (doc.file_size > REPORT_MAX_BYTES) { await ctx.reply('❓ Файл больше 10 МБ. Выгрузи отчёт за более короткий период.'); return; }
+  try {
+    const link = await ctx.telegram.getFileLink(doc.file_id);
+    const r = await axios.get(String(link), { responseType: 'arraybuffer', timeout: 30000, maxContentLength: REPORT_MAX_BYTES });
+    const fs = require('fs');
+    fs.mkdirSync(REPORT_DIR, { recursive: true, mode: 0o700 });
+    fs.writeFileSync(`${REPORT_DIR}/${new Date().toISOString().slice(0, 10)}_${ctx.message.message_id}_${name}`, r.data, { mode: 0o600 });
+    await ctx.reply(`✅ Отчёт сохранил: ${name}\n\nСверять с журналом пока не умею: разбор настраивается по первым отчётам.`);
+  } catch (error) {
+    console.error('Отчёт не сохранился:', error.message);
+    await ctx.reply('❌ Не смог сохранить отчёт, пришли его ещё раз.');
+  }
+});
+
 function startWatchdog() {
   startForexFactoryRefresh();
   if (!remindTimer) {
     remindTimer = setInterval(() => {
       remindNews().catch(e => console.error('Напоминание о новостях:', e.message));
+      remindReport().catch(e => console.error('Напоминание об отчёте:', e.message));
     }, REMIND_TICK);
     remindTimer.unref();
   }
@@ -1293,8 +1341,8 @@ const RISK_PRESETS = [0.25, 0.5, 1];
 
 // Кнопки в долларах под размер конкретного аккаунта; в callback — процент,
 // потому что в таблицу идёт именно он. Без размера (нет строки в Props) — в %.
-// Свои суммы на конкретном счёте: на Instant пользователь часто входит на 300$ (20.11.2026).
-const EXTRA_RISK_USD = { Instant: [300] };
+// Свои суммы на конкретном счёте, например { FundingPips: [300] }. Был Instant — счёт закрыт 24.12.2026.
+const EXTRA_RISK_USD = {};
 // Только свои суммы, без 0.25/0.5/1%: на TFW пользователь входит на 500$ или 700$
 // и не больше (21.11.2026). Там же лимит фирмы — 1% (1000$) на одну идею.
 // ЛД — личный депозит 248$ (15.12.2026): по умолчанию 30$ и 50$.
@@ -1742,9 +1790,9 @@ bot.start((ctx) => {
 // «📋 Правила»: по каждому счёту — только то, за что фирма закроет счёт или срежет
 // выплату. Карточки собирает сервер из официальных текстов фирм (vps/rules-cards.js)
 // и пересобирает сам, когда фирма меняет правила.
-// Это же и список действующих счетов: карточки закрытых (100k challenge, 19.11.2026)
+// Это же и список действующих счетов: карточки закрытых (100k challenge, Instant)
 // в таблице могут остаться, но в меню не попадают.
-const RULES_ORDER = ['FundingPips', 'Instant', 'CFT', 'TFW'];
+const RULES_ORDER = ['FundingPips', 'CFT', 'TFW'];
 
 async function loadRulesCards() {
   const r = await sheetsPost({ action: 'getRulesCards' });
@@ -1943,7 +1991,7 @@ bot.command('balance', async (ctx) => {
 
     const m = args.match(/^(.+?)\s+([\d\s.,]+)$/);
     if (!m) {
-      await ctx.reply('Формат: /balance <проп> <сумма>\nНапример: /balance instant 48789');
+      await ctx.reply('Формат: /balance <проп> <сумма>\nНапример: /balance fundingpips 95207');
       return;
     }
 
@@ -2583,6 +2631,7 @@ module.exports = {
   parseNumber, fmtMoney, fmtPct, fmtRR, formatStats, usdToRiskPct, detectSession, restoreStates,
   checkWorker, notifyAdmin, runCanary, maybeRunCanary, fetchPropInfo, startPropInfo,
   buildMorningDigest, redNewsToday, tfwWindow, assetsHit, loadRulesCards, riskKeyboard, isWeekendInMinsk, FIRMS,
+  remindReport, reportReminderText, DEFAULT_PROPS, RULES_ORDER,
   fpCalendarLine, fpEventsToday, announceFpCalendar, remindNews, reminderText,
   lookupAvoidingBad, markBadIp
 };
