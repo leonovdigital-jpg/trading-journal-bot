@@ -760,6 +760,9 @@ async function buildMorningDigest(now, canaryWarning) {
   if (!ff) lines.push(`❓ Forex Factory не открылся (${ffError}) — красные новости проверь сам`);
   if (fpLine) lines.push(fpLine);
 
+  const market = await marketLines(now);
+  if (market.length) lines.push('', '🏦 Праздники, часы рынка:', ...market);
+
   // Итог по правилам сервер пишет в таблицу в 08:30, по фирме отдельно. Нет
   // сегодняшнего итога — так и говорим: молчание означало бы «всё спокойно».
   let digest = null, digestError = null;
@@ -1057,6 +1060,108 @@ async function remindNews(now = new Date()) {
   } finally { remindBusy = false; }
 }
 
+// Закрытие рынка в праздники и короткие дни (просьба пользователя 24.12.2026: остался в UK100
+// на четыре дня). В утреннем сообщении — за несколько дней, отдельно — за два часа до закрытия,
+// пока из сделки ещё можно выйти. Сами часы — в market-hours.js.
+const { closures } = require('./market-hours');
+const UK_HOLIDAYS_FILE = process.env.UK_HOLIDAYS_FILE || `${__dirname}/uk-holidays.json`;
+const MARKET_SENT_FILE = process.env.MARKET_SENT_FILE || `${__dirname}/market-reminded.json`;
+const MARKET_AHEAD_DAYS = 4;                           // в четверг видно и понедельник
+const MARKET_BEFORE_MIN = 120;
+const UK_FRESH = 24 * 3600 * 1000, UK_MAX_AGE = 60 * 24 * 3600 * 1000;
+let marketBusy = false, ukTriedAt = 0;
+
+// Праздники Британии с gov.uk. Список на годы вперёд, поэтому копия с диска годится надолго;
+// обновляем раз в сутки, а при отказе сайта пробуем не чаще раза в час.
+async function ukHolidays() {
+  const fs = require('fs');
+  let cached = null;
+  try { cached = JSON.parse(fs.readFileSync(UK_HOLIDAYS_FILE, 'utf8')); } catch (e) { /* копии ещё нет */ }
+  if (cached && Date.now() - cached.at < UK_FRESH) return cached.events;
+  const usable = cached && Date.now() - cached.at < UK_MAX_AGE;
+  if (usable && Date.now() - ukTriedAt < 3600 * 1000) return cached.events;
+  ukTriedAt = Date.now();
+  try {
+    const r = await axios.get(process.env.UK_HOLIDAYS_URL || 'https://www.gov.uk/bank-holidays.json', { timeout: 20000 });
+    const events = r.data && r.data['england-and-wales'] && r.data['england-and-wales'].events;
+    if (!Array.isArray(events) || !events.length) throw new Error('gov.uk отдал не список');
+    try { fs.writeFileSync(UK_HOLIDAYS_FILE, JSON.stringify({ at: Date.now(), events })); } catch (e) { /* копия — не главное */ }
+    return events;
+  } catch (error) {
+    if (usable) return cached.events;
+    throw error;
+  }
+}
+
+// { list, failed } — закрытия по всем активам; failed — активы, по которым проверить не вышло
+async function marketClosures(now) {
+  let uk = null;
+  try { uk = await ukHolidays(); } catch (e) { console.error('Праздники Британии:', e.message); }
+  const list = [], failed = [];
+  for (const asset of ASSETS) {
+    try { list.push(...closures(asset, now, MARKET_AHEAD_DAYS, uk)); }
+    catch (e) { console.error(`Часы рынка ${asset}:`, e.message); failed.push(asset); }
+  }
+  return { list: list.sort((a, b) => a.closeAt - b.closeAt), failed };
+}
+
+const minskDayTime = d => new Intl.DateTimeFormat('ru-RU', { timeZone: 'Europe/Minsk', weekday: 'short' }).format(d) + ' ' +
+  new Intl.DateTimeFormat('ru-RU', { timeZone: 'Europe/Minsk', day: '2-digit', month: '2-digit' }).format(d) + ' в ' + minskTime(d);
+const MARKET_NOTE = 'Время биржевое, у пропа может отличаться: сверь с расписанием в терминале.';
+
+async function marketLines(now) {
+  const { list, failed } = await marketClosures(now);
+  const lines = list.map(c => {
+    const why = c.reasons.join(', ');
+    if (c.closeAt <= now) return `⛔ ${c.asset} закрыт до ${minskDayTime(c.reopenAt)} (${why})`;
+    const today = minskDay(c.closeAt) === minskDay(now);
+    return `${today ? '⚠️' : '🗓'} ${c.asset}: ${today ? `сегодня закроется в ${minskTime(c.closeAt)}` : `закроется ${minskDayTime(c.closeAt)}`}` +
+      `${c.early ? ', раньше обычного' : ''}, откроется ${minskDayTime(c.reopenAt)} (${why})`;
+  });
+  if (lines.length) lines.push(MARKET_NOTE);
+  if (failed.length) lines.push(`❓ ${failed.join(', ')}: не смог проверить праздники, посмотри расписание в терминале`);
+  return lines;
+}
+
+function marketReminderText(c, now, openProps) {
+  const left = Math.max(1, Math.round((c.closeAt - now) / 60000));
+  const span = left >= 60 ? `${Math.floor(left / 60)} ч${left % 60 ? ` ${left % 60} мин` : ''}` : `${left} мин`;
+  const lines = [
+    `⏰ ${c.asset} закроется в ${minskTime(c.closeAt)}, через ${span}`, '',
+    `Причина: ${c.reasons.join(', ')}. Откроется ${minskDayTime(c.reopenAt)}.`,
+    'Пока рынок закрыт, выйти из сделки нельзя, а на открытии стоп может сработать по худшей цене.'
+  ];
+  if (openProps === null) lines.push('', '❓ Открытые сделки проверить не смог, посмотри сам.');
+  else if (openProps.length) lines.push('', `❗ У тебя открыт ${c.asset}: ${openProps.join(', ')}. Реши до закрытия, держать или выйти.`);
+  lines.push('', MARKET_NOTE);
+  return lines.join('\n');
+}
+
+async function remindMarket(now = new Date()) {
+  if (marketBusy) return;
+  const chatId = adminChatId();
+  if (!chatId) return;
+  marketBusy = true;
+  try {
+    const { list } = await marketClosures(now);         // о сбое скажет утренняя сводка
+    const fs = require('fs');
+    let sent = [];
+    try { sent = JSON.parse(fs.readFileSync(MARKET_SENT_FILE, 'utf8')); } catch (e) { /* ещё не слали */ }
+    for (const c of list) {
+      const key = `${c.asset}|${c.closeAt.toISOString()}`;
+      if (c.closeAt <= now || c.closeAt - now > MARKET_BEFORE_MIN * 60000 || sent.includes(key)) continue;
+      let openProps = null;
+      try {
+        const data = await getOpenTrades();
+        openProps = [...new Set(data.allTrades.filter(t => t.pair === c.asset).flatMap(t => t.openProps.map(p => p.name)))];
+      } catch (e) { console.error('Открытые сделки для напоминания:', e.message); }
+      await bot.telegram.sendMessage(chatId, marketReminderText(c, now, openProps));
+      sent = [...sent, key].slice(-20);
+      fs.writeFileSync(MARKET_SENT_FILE, JSON.stringify(sent));
+    }
+  } finally { marketBusy = false; }
+}
+
 // Отчёты из терминалов (просьба пользователя 24.12.2026): утром до 9 просим файл за прошлый
 // торговый день. К счетам никто не подключается — пользователь сам сохраняет отчёт и кидает его
 // сюда. Пока только складываем файлы: разбор пишется по настоящим образцам, а не по догадке.
@@ -1122,6 +1227,7 @@ function startWatchdog() {
     remindTimer = setInterval(() => {
       remindNews().catch(e => console.error('Напоминание о новостях:', e.message));
       remindReport().catch(e => console.error('Напоминание об отчёте:', e.message));
+      remindMarket().catch(e => console.error('Напоминание о закрытии рынка:', e.message));
     }, REMIND_TICK);
     remindTimer.unref();
   }
@@ -2633,7 +2739,7 @@ module.exports = {
   parseNumber, fmtMoney, fmtPct, fmtRR, formatStats, usdToRiskPct, detectSession, restoreStates,
   checkWorker, notifyAdmin, runCanary, maybeRunCanary, fetchPropInfo, startPropInfo,
   buildMorningDigest, redNewsToday, tfwWindow, assetsHit, loadRulesCards, riskKeyboard, isWeekendInMinsk, FIRMS,
-  remindReport, reportReminderText, DEFAULT_PROPS, RULES_ORDER,
+  remindMarket, marketLines, remindReport, reportReminderText, DEFAULT_PROPS, RULES_ORDER,
   fpCalendarLine, fpEventsToday, announceFpCalendar, remindNews, reminderText,
   lookupAvoidingBad, markBadIp
 };
