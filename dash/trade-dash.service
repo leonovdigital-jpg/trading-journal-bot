@@ -1,0 +1,17 @@
+# /etc/systemd/system/trade-dash.service
+[Unit]
+Description=Trading journal dashboard (read-only)
+After=network-online.target
+
+[Service]
+User=kirylleonau
+WorkingDirectory=/Users/kirylleonau
+ExecStart=/usr/bin/python3 "/Users/kirylleonau/Documents/0 AI/Trading/dash/server.py"
+Environment=PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1
+Restart=always
+RestartSec=5
+NoNewPrivileges=yes
+PrivateTmp=yes
+
+[Install]
+WantedBy=multi-user.target
