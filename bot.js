@@ -1069,16 +1069,17 @@ const REPORT_MAX_BYTES = 10 * 1024 * 1024;
 let reportBusy = false;
 
 function reportReminderText(now) {
-  const monday = new Intl.DateTimeFormat('en-US', { timeZone: 'Europe/Minsk', weekday: 'short' }).format(now) === 'Mon';
-  const day = new Date(now.getTime() - (monday ? 3 : 1) * 86400000);
+  const day = new Date(now.getTime() - 86400000);
   const date = new Intl.DateTimeFormat('ru-RU', { timeZone: 'Europe/Minsk', day: '2-digit', month: '2-digit' }).format(day);
-  return `📎 Скинь скрины сделок за ${monday ? 'пятницу' : 'вчера'}, ${date}: ${REPORT_ACCOUNTS.join(', ')}.\n\n` +
+  return `📎 Скинь скрины сделок за вчера, ${date}: ${REPORT_ACCOUNTS.join(', ')}.\n\n` +
     'В терминале: История → Сделки. Скрины отправь Claude в чат и подпиши счёт: он сверит их с журналом и спросит про пропущенное. ' +
     'На каком счёте не торговал — пропусти.\n\nФайл отчёта с компьютера можно прислать прямо сюда.';
 }
 
 async function remindReport(now = new Date()) {
-  if (reportBusy || isWeekendInMinsk(now)) return;
+  // Просим за вчера, поэтому со вторника по субботу: за пятницу — в субботу, в вс и пн молчим.
+  const weekday = new Intl.DateTimeFormat('en-US', { timeZone: 'Europe/Minsk', weekday: 'short' }).format(now);
+  if (reportBusy || weekday === 'Sun' || weekday === 'Mon') return;
   const at = s => { const [h, m] = s.split(':').map(Number); return h * 60 + m; };
   const minutes = minutesIn(now, 'Europe/Minsk').minutes;
   if (minutes < at(REPORT_HHMM) || minutes > at(REPORT_LAST_HHMM)) return;
