@@ -72,7 +72,9 @@ async function headlines() {
   const failed = [], all = new Map();
   await Promise.all(SOURCES.map(async s => {
     try {
-      const items = parseRss(await get(s.url), s.name);
+      // 429 — «слишком часто», обычно проходит за минуту: одна повторная попытка
+      const xml = await get(s.url).catch(async e => { if (!/429/.test(e.message)) throw e; await new Promise(r => setTimeout(r, 60000)); return get(s.url); });
+      const items = parseRss(xml, s.name);
       if (!items.length && !s.only) throw new Error('пустая лента');      // поиск вправе ничего не найти
       const take = items.filter(i => !JUNK.test(i.title) && (!s.only || s.only.test(i.title))).sort((a, b) => b.at - a.at);
       for (const i of s.only ? take.slice(0, 25) : take) all.set(i.key, i);
