@@ -15,11 +15,11 @@ MemoryMax=1G
 
 # /etc/systemd/system/news-analyst.timer
 [Unit]
-Description=Новостной аналитик раз в 30 минут (выходные и ночь скрипт пропускает сам)
+Description=Новостной аналитик: проверка раз в 30 минут, после важных событий раз в 10
 
 [Timer]
-# Сервер в UTC, Минск = UTC+3: 08:45–22:45
-OnCalendar=Mon..Fri *-*-* 05..19:15,45:00
+# Сервер в UTC, Минск = UTC+3. Лишние запуски и ночь скрипт пропускает сам
+OnCalendar=Mon..Fri *-*-* 05..20:05/10:00
 
 [Install]
 WantedBy=timers.target

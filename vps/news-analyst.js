@@ -68,9 +68,12 @@ const SOURCES = [
   { name: 'Yahoo Finance', url: 'https://feeds.finance.yahoo.com/rss/2.0/headline?s=%5EFTSE&region=US&lang=en-US' }
 ];
 
-async function headlines() {
+// После события ищем именно о нём: запрос к поиску придумывает Claude, когда вносит событие в расписание
+const eventSource = f => ({ name: 'Google News', only: /./, url: google(`${f.query || f.title} when:4h`) });
+
+async function headlines(sources) {
   const failed = [], all = new Map();
-  await Promise.all(SOURCES.map(async s => {
+  await Promise.all(sources.map(async s => {
     try {
       // 429 — «слишком часто», обычно проходит за минуту: одна повторная попытка
       const xml = await get(s.url).catch(async e => { if (!/429/.test(e.message)) throw e; await new Promise(r => setTimeout(r, 60000)); return get(s.url); });
@@ -137,7 +140,7 @@ function offset(d, timeZone) {
 }
 
 const QUOTES = { 'Золото (фьючерс GC)': 'GC=F', 'FTSE 100 (индекс)': '%5EFTSE', 'Индекс доллара': 'DX-Y.NYB', 'Фунт к доллару': 'GBPUSD=X', 'Нефть Brent': 'BZ=F' };
-async function prices(now) {
+async function prices(now, since) {
   const out = {};
   await Promise.all(Object.entries(QUOTES).map(async ([name, s]) => {
     try {
@@ -146,7 +149,8 @@ async function prices(now) {
       const i = (r.timestamp || []).findLastIndex(t => t * 1000 <= at - 3600 * 1000);
       const pct = b => b ? `${p >= b ? '+' : ''}${((p / b - 1) * 100).toFixed(2)}%` : '?';
       const old = now - at > 40 * 60000;
-      out[name] = { p, old, text: `${name}: ${p}, к прошлому закрытию ${pct(m.chartPreviousClose)}` + (old ? `, цена от ${stamp(at)}, рынок сейчас закрыт или данные старые` : `, за последний час ${pct(c[i])}`) };
+      const j = since ? (r.timestamp || []).findLastIndex(t => t * 1000 <= since) : -1;
+      out[name] = { p, old, text: `${name}: ${p}, к прошлому закрытию ${pct(m.chartPreviousClose)}` + (old ? `, цена от ${stamp(at)}, рынок сейчас закрыт или данные старые` : `, за последний час ${pct(c[i])}` + (j >= 0 ? `, с начала события ${pct(c[j])}` : '')) };
     } catch (e) { console.error(`Цена ${name}: ${e.message}`); }
   }));
   return out;
@@ -155,11 +159,13 @@ async function prices(now) {
 const DIRS = ['вверх', 'вниз', 'нейтрально', 'неясно'];
 const view = { type: 'object', additionalProperties: false, required: ['dir', 'why'], properties: { dir: { enum: DIRS }, why: { type: 'string' } } };
 const SCHEMA = {
-  type: 'object', additionalProperties: false, required: ['summary', 'agenda', 'items'],
+  type: 'object', additionalProperties: false, required: ['summary', 'agenda', 'followup', 'items'],
   properties: {
     summary: { type: 'string' },
-    agenda: { type: 'array', items: { type: 'object', additionalProperties: false, required: ['refs', 'date', 'time', 'title'],
-      properties: { refs: { type: 'array', items: { type: 'string' } }, date: { type: 'string' }, time: { type: 'string' }, title: { type: 'string' } } } },
+    agenda: { type: 'array', items: { type: 'object', additionalProperties: false, required: ['refs', 'date', 'time', 'title', 'query'],
+      properties: { refs: { type: 'array', items: { type: 'string' } }, date: { type: 'string' }, time: { type: 'string' }, title: { type: 'string' }, query: { type: 'string' } } } },
+    followup: { type: 'array', items: { type: 'object', additionalProperties: false, required: ['event', 'status'],
+      properties: { event: { type: 'string' }, status: { enum: ['итог подведён', 'ещё идёт', 'нет данных'] } } } },
     items: { type: 'array', items: {
       type: 'object', additionalProperties: false, required: ['refs', 'title', 'what', 'gold', 'uk100', 'scenarios'],
       properties: {
@@ -185,11 +191,16 @@ const SYSTEM = `Ты новостной аналитик частного тре
 - Время пиши минское, поправка к нему дана в начале данных. У заголовков и календаря время уже минское, а часы ВНУТРИ текста заголовка (9:30 a.m. ET) переводи сам. Время события называй, только если оно есть в данных. Если источники расходятся, верь тем, кто назвал часовой пояс.
 - Не советуй входить, выходить, ставить стоп или менять объём.
 
-agenda — расписание: всё, что начнётся сегодня или завтра и может сдвинуть золото или UK100. Это пресс-конференции и речи Трампа, главы ФРС, Банка Англии и выход важных данных. Для него самое ценное — знать точное время заранее, поэтому просмотри все заголовки на объявленные выступления. date — ГГГГ-ММ-ДД, time — ЧЧ:ММ по Минску, title — кто и о чём, до 80 знаков. Нет точного времени — в agenda не ставь, напиши об этом в what. Обычные встречи и подписания без связи с рынком не бери. К ближайшему важному выступлению в items обязателен пункт со сценариями: что он может сказать и куда тогда пойдут золото и UK100.
+agenda — расписание: всё, что начнётся сегодня или завтра и может сдвинуть золото или UK100. Это пресс-конференции и речи Трампа, главы ФРС, Банка Англии и выход важных данных. Для него самое ценное — знать точное время заранее, поэтому просмотри все заголовки на объявленные выступления. date — ГГГГ-ММ-ДД, time — ЧЧ:ММ по Минску, title — кто и о чём, до 80 знаков, query — короткий запрос на английском, по которому потом найдутся новости о том, что там прозвучало (3–5 слов). Нет точного времени — в agenda не ставь, напиши об этом в what. Обычные встречи и подписания без связи с рынком не бери. К ближайшему важному выступлению в items обязателен пункт со сценариями: что он может сказать и куда тогда пойдут золото и UK100.
+
+followup — разбор прошедших событий, они даны как E1, E2… Для каждого верни статус. «итог подведён»: в заголовках уже есть, что прозвучало или какие вышли цифры, и ты дал об этом пункт в items. «ещё идёт»: событие продолжается; если уже прозвучало важное для рынка, дай пункт сразу, но статус оставь этот. «нет данных»: в заголовках ничего нет. Заголовки, вышедшие до начала события, итогом не считаются.
+Пункт с итогом начинай в title словом «Итог:» (или «Идёт:»). В what — что именно сказали или какие цифры вышли против прогноза, до 350 знаков. Дальше обязательно: какой из ранее отправленных сценариев сбылся или что ни один не сбылся, как цена ответила с начала события, и новый прогноз для золота и UK100 с причиной. Если прошлый прогноз не сбылся, скажи об этом прямо. Если осталась развилка, дай новые сценарии. В followup верни пустой список, когда прошедших событий нет.
+
+Незапланированное важное (удар, теракт, отставка, внезапное решение центробанка, новые пошлины) бери всегда: что случилось, почему это важно и прогноз.
 
 Поля: refs — номера заголовков (H1, H2…) и событий календаря (C1…), на которых стоит пункт, минимум один. title — суть до 70 знаков. what — что произошло или ожидается, до 200 знаков. gold.why и uk100.why — почему, до 160 знаков каждое. scenarios: if — условие до 90 знаков без слова «если», с маленькой буквы; why — до 130 знаков. Он читает с телефона, поэтому каждое лишнее слово мешает.`;
 
-function buildPrompt(mode, now, fresh, events, quotes, sent, agenda = [], soon = []) {
+function buildPrompt(mode, now, fresh, events, quotes, sent, agenda = [], soon = [], follow = []) {
   const H = fresh.map((i, n) => `H${n + 1} [${stamp(i.at)}, ${i.source}] ${i.title}`);
   const C = events.map((e, n) => `C${n + 1} [${stamp(e.at)}, ${e.country}, ${e.impact === 'Holiday' ? 'праздник' : e.impact === 'High' ? 'важное' : e.impact === 'Medium' ? 'среднее' : e.impact}] ${e.title}` +
     (e.forecast ? `, прогноз ${e.forecast}` : '') + (e.previous ? `, прошлое ${e.previous}` : ''));
@@ -200,6 +211,7 @@ function buildPrompt(mode, now, fresh, events, quotes, sent, agenda = [], soon =
   return [`Сейчас ${stamp(now)} по Минску, дата ${day(now)}. Минск = Нью-Йорк (ET) + ${plus('America/New_York')} ч = Лондон + ${plus('Europe/London')} ч.`, task,
     mode === 'day' ? 'В agenda верни только то, чего нет в известном расписании, или событие с изменившимся временем.' : '',
     soon.length ? `Скоро начнётся: ${soon.map(a => `${a.time} ${a.title}`).join('; ')}. Обязательно дай по нему пункт со сценариями, даже если они уже были: это напоминание перед началом.` : '',
+    follow.length ? '\n## Прошедшие события, по которым ждём итог\n' + follow.map((f, n) => `E${n + 1} началось ${stamp(new Date(f.at))}: ${f.title}`).join('\n') : '',
     '\n## Известное расписание', agenda.map(a => `${a.date} ${a.time} ${a.title}`).join('\n') || 'пусто',
     '\n## Цены', Object.values(quotes).map(q => q.text).join('\n') || 'не загрузились, про реакцию цены не пиши',
     '\n## Календарь Forex Factory (США, Британия) и расписание Трампа', events === null ? '' : C.join('\n') || 'важных событий впереди нет',
@@ -230,7 +242,7 @@ function grounded(items, fresh, events) {
 // Расписание: только с источником, с разборчивым временем и ещё не начавшееся
 function cleanAgenda(list, fresh, events, now) {
   return grounded(list, fresh, events).filter(a => /^\d{4}-\d\d-\d\d$/.test(a.date) && /^\d\d:\d\d$/.test(a.time))
-    .map(a => ({ date: a.date, time: a.time, title: a.title, at: Date.parse(`${a.date}T${a.time}:00+03:00`) }))
+    .map(a => ({ date: a.date, time: a.time, title: a.title, query: a.query || a.title, at: Date.parse(`${a.date}T${a.time}:00+03:00`) }))
     .filter(a => a.at > +now && a.at - now < 48 * 3600 * 1000).sort((a, b) => a.at - b.at);
 }
 
@@ -267,34 +279,46 @@ async function main() {
   const now = new Date();
   const minutes = Number(part(now, { hour: '2-digit', hourCycle: 'h23' })) * 60 + Number(part(now, { minute: '2-digit' }));
   const wd = new Intl.DateTimeFormat('en-US', { timeZone: TZ, weekday: 'short' }).format(now);
-  if (!DRY && (wd === 'Sat' || wd === 'Sun' || minutes < FROM || minutes > TO)) return;
-
-  let st = { seen: [], sent: [], agenda: [], morning: '', errors: 0, errorDay: '' };
+  let st = { seen: [], sent: [], agenda: [], follow: [], morning: '', errorSince: 0, errorDay: '' };
   try { st = { ...st, ...JSON.parse(fs.readFileSync(STATE, 'utf8')) }; } catch (e) { /* первый запуск */ }
   const save = () => { if (!DRY) { fs.writeFileSync(`${STATE}.tmp`, JSON.stringify(st)); fs.renameSync(`${STATE}.tmp`, STATE); } };
+  // Начавшиеся события переходят в ожидающие итога. Ждём три часа: пресс-конференция длится до полутора
+  st.follow = [...st.follow, ...st.agenda.filter(a => a.at <= +now)].filter(f => now - f.at < 5 * 3600 * 1000);
+  st.agenda = st.agenda.filter(a => a.at > +now);
+  const follow = st.follow.filter(f => now - f.at >= 8 * 60000);
+  // Вечернее событие (протокол ФРС в 22:00) досматриваем до полуночи
+  if (!DRY && (wd === 'Sat' || wd === 'Sun' || minutes < FROM || (minutes > TO && !follow.length))) return;
   const mode = process.argv.includes('--morning') || st.morning !== day(now) ? 'morning' : 'day';
 
+  // Таймер срабатывает раз в 10 минут. Полная проверка — раз в 30, промежуточные только ради итога события
+  const full = mode === 'morning' || DRY || process.argv.includes('--full') || Math.abs(minutes % 30 - 15) < 5;
+  if (!full && !follow.length) return;
+
   try {
-    const [news, quotes, trump, cal] = await Promise.all([headlines(), prices(now), trumpSchedule(now).catch(e => { console.error('Расписание Трампа:', e.message); return null; }), calendar(now).catch(e => { console.error('Календарь:', e.message); return null; })]);
+    const [news, quotes, trump, cal] = await Promise.all([headlines([...(full ? SOURCES : SOURCES.filter(s => s.name === 'FinancialJuice')), ...follow.map(eventSource)]), prices(now, follow.length ? follow[0].at : 0), trumpSchedule(now).catch(e => { console.error('Расписание Трампа:', e.message); return null; }), calendar(now).catch(e => { console.error('Календарь:', e.message); return null; })]);
     const failed = [...news.failed, ...(cal ? [] : ['календарь Forex Factory']), ...(trump ? [] : ['расписание Трампа'])];
     if (!news.items.length && !cal) throw new Error('не открылся ни один источник');
     const events = [...(cal || []), ...(trump || [])], seen = new Set(st.seen), limit = mode === 'morning' ? FIRST_MS : FRESH_MS;
     // Утром берём и то, что уже видели: обзор подводит итог ночи (в понедельник — выходных)
-    const fresh = news.items.filter(i => now - i.at < limit * (mode === 'morning' && wd === 'Mon' ? 4 : 1) && (mode === 'morning' || !seen.has(i.key))).slice(-150);
+    const fresh = news.items.filter(i => now - i.at < limit * (mode === 'morning' && wd === 'Mon' ? 4 : 1) && (mode === 'morning' || !seen.has(i.key) || (follow.length && i.at >= follow[0].at))).slice(-150);
+    const unseen = fresh.some(i => !seen.has(i.key)), last = follow.filter(f => now - f.at > 3 * 3600 * 1000);
     // Запуски раз в 30 минут, поэтому окно 45: напоминание придёт за 15–45 минут до начала, один раз
-    st.agenda = st.agenda.filter(a => a.at > +now);
     const soon = st.agenda.filter(a => !a.reminded && a.at - now <= 45 * 60000);
     const important = events.some(e => e.impact === 'High' && e.at > now && e.at - now <= 3600 * 1000);
 
-    if (mode === 'morning' || fresh.length || soon.length || important) {
+    if (mode === 'morning' || unseen || soon.length || important || last.length) {
       const sent = st.sent.filter(s => now - new Date(s.at) < 20 * 3600 * 1000).slice(-8);
-      const answer = askClaude(buildPrompt(mode, now, fresh, events, quotes, sent, st.agenda, soon));
+      const answer = askClaude(buildPrompt(mode, now, fresh, events, quotes, sent, st.agenda, soon, follow));
       const items = grounded(answer.items, fresh, events).slice(0, 3);
       const known = a => st.agenda.some(k => k.date === a.date && Math.abs(k.at - a.at) < 10 * 60000);
       const found = cleanAgenda(answer.agenda, fresh, events, now), added = found.filter(a => !known(a));
       const show = mode === 'morning' ? found : [...soon, ...added].sort((a, b) => a.at - b.at);
-      if (mode === 'morning' || items.length || show.length) {
-        const text = render(mode, now, answer, items, quotes, failed, show);
+      // Итог засчитываем, только если о нём есть пункт; через три часа без итога честно говорим об этом
+      const done = new Set(items.length ? answer.followup.filter(f => f.status === 'итог подведён').map(f => follow[Number(f.event.replace(/\D/g, '')) - 1]).filter(Boolean) : []);
+      const lost = last.filter(f => !done.has(f));
+      if (mode === 'morning' || items.length || show.length || lost.length) {
+        const text = render(mode, now, answer, items, quotes, failed, show) +
+          lost.map(f => `\n\n❓ «${f.title}» (${f.time}): полного итога в источниках не нашёл, посмотри сам.`).join('');
         if (DRY) console.log(text);
         else {
           send(now, text);
@@ -302,20 +326,21 @@ async function main() {
           const px = Object.fromEntries(Object.entries(quotes).filter(([, q]) => !q.old).map(([k, q]) => [k, q.p]));
           st.agenda = [...st.agenda, ...added].sort((a, b) => a.at - b.at)
             .map(a => a.reminded || soon.includes(a) || a.at - now <= 45 * 60000 ? { ...a, reminded: true } : a);
+          st.follow = st.follow.filter(f => !done.has(f) && !lost.includes(f));
           fs.appendFileSync(CALLS, items.map(i => JSON.stringify({ at: now.toISOString(), title: i.title, gold: i.gold.dir, uk100: i.uk100.dir, px }) + '\n').join(''));
         }
       }
-      console.log(`${mode}: заголовков ${fresh.length}, событий ${events.length}, пунктов ${items.length}, в расписании ${found.length}`);
+      console.log(`${mode}: заголовков ${fresh.length}, событий ${events.length}, пунктов ${items.length}, в расписании ${found.length}` + (follow.length ? `, ждут итога ${follow.length}, подведено ${done.size}` : ''));
     } else console.log('нового нет');
     // Прочитанное отмечаем только после ответа: сорвался запрос — вернёмся к нему через полчаса
     st.seen = [...new Set([...st.seen, ...news.items.map(i => i.key)])].slice(-1500);
     if (mode === 'morning') st.morning = day(now);
-    st.errors = 0;
+    st.errorSince = 0;
     save();
   } catch (e) {
     // Молчание читалось бы как «важного нет», поэтому о поломке говорим, но раз в день
-    st.errors++;
-    if (!DRY && st.errors >= 3 && st.errorDay !== day(now)) {
+    st.errorSince = st.errorSince || +now;
+    if (!DRY && now - st.errorSince > 3600 * 1000 && st.errorDay !== day(now)) {
       send(now, '❓ Новостной аналитик не работает больше часа. Пока он молчит, новости по золоту и UK100 проверяй сам.');
       st.errorDay = day(now);
     }
