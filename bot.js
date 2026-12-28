@@ -1162,6 +1162,35 @@ async function remindMarket(now = new Date()) {
   } finally { marketBusy = false; }
 }
 
+// Новостной аналитик (vps/news-analyst.js) работает под своим пользователем и кладёт готовые
+// сообщения файлами; отправляет их бот. Старше двух часов не шлём: новость уже отыграна.
+const NEWS_OUTBOX = process.env.NEWS_OUTBOX || '/var/lib/news-analyst';
+const NEWS_SENT_FILE = process.env.NEWS_SENT_FILE || `${__dirname}/news-sent.json`;
+const NEWS_MAX_AGE = 2 * 3600 * 1000;
+let newsBusy = false;
+
+async function deliverNews(now = new Date()) {
+  const chatId = adminChatId();
+  if (newsBusy || !chatId) return;
+  const fs = require('fs');
+  let files;
+  try { files = fs.readdirSync(NEWS_OUTBOX).filter(f => /^\d[\w-]*\.json$/.test(f)).sort(); } catch (e) { return; }   // аналитик не установлен
+  newsBusy = true;
+  try {
+    let sent = [];
+    try { sent = JSON.parse(fs.readFileSync(NEWS_SENT_FILE, 'utf8')); } catch (e) { /* ещё не слали */ }
+    for (const f of files.filter(f => !sent.includes(f))) {
+      let m = null;
+      try { m = JSON.parse(fs.readFileSync(`${NEWS_OUTBOX}/${f}`, 'utf8')); } catch (e) { console.error('Новости, файл не прочитан:', f, e.message); }
+      if (m && m.text && now - new Date(m.at) < NEWS_MAX_AGE) {
+        for (const part of splitMessage(m.text)) await bot.telegram.sendMessage(chatId, part, { disable_web_page_preview: true });
+      }
+      sent = [...sent, f].slice(-300);
+      fs.writeFileSync(NEWS_SENT_FILE, JSON.stringify(sent));
+    }
+  } finally { newsBusy = false; }
+}
+
 // Отчёты из терминалов (просьба пользователя 24.12.2026): утром до 9 просим файл за прошлый
 // торговый день. К счетам никто не подключается — пользователь сам сохраняет отчёт и кидает его
 // сюда. Пока только складываем файлы: разбор пишется по настоящим образцам, а не по догадке.
@@ -1228,6 +1257,7 @@ function startWatchdog() {
       remindNews().catch(e => console.error('Напоминание о новостях:', e.message));
       remindReport().catch(e => console.error('Напоминание об отчёте:', e.message));
       remindMarket().catch(e => console.error('Напоминание о закрытии рынка:', e.message));
+      deliverNews().catch(e => console.error('Новости аналитика:', e.message));
     }, REMIND_TICK);
     remindTimer.unref();
   }
@@ -2739,7 +2769,7 @@ module.exports = {
   parseNumber, fmtMoney, fmtPct, fmtRR, formatStats, usdToRiskPct, detectSession, restoreStates,
   checkWorker, notifyAdmin, runCanary, maybeRunCanary, fetchPropInfo, startPropInfo,
   buildMorningDigest, redNewsToday, tfwWindow, assetsHit, loadRulesCards, riskKeyboard, isWeekendInMinsk, FIRMS,
-  remindMarket, marketLines, remindReport, reportReminderText, DEFAULT_PROPS, RULES_ORDER,
+  deliverNews, remindMarket, marketLines, remindReport, reportReminderText, DEFAULT_PROPS, RULES_ORDER,
   fpCalendarLine, fpEventsToday, announceFpCalendar, remindNews, reminderText,
   lookupAvoidingBad, markBadIp
 };

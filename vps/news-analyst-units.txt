@@ -1,0 +1,25 @@
+# /etc/systemd/system/news-analyst.service
+[Unit]
+Description=Новостной аналитик: золото и UK100
+After=network-online.target
+
+[Service]
+Type=oneshot
+User=analyst
+WorkingDirectory=/home/analyst/news
+EnvironmentFile=/home/analyst/review/.env
+Environment=HOME=/home/analyst PATH=/home/analyst/.npm-global/bin:/usr/local/bin:/usr/bin:/bin
+ExecStart=/usr/bin/node /home/analyst/news/news-analyst.js
+TimeoutStartSec=600
+MemoryMax=1G
+
+# /etc/systemd/system/news-analyst.timer
+[Unit]
+Description=Новостной аналитик раз в 30 минут (выходные и ночь скрипт пропускает сам)
+
+[Timer]
+# Сервер в UTC, Минск = UTC+3: 08:45–22:45
+OnCalendar=Mon..Fri *-*-* 05..19:15,45:00
+
+[Install]
+WantedBy=timers.target
