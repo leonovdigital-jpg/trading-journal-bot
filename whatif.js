@@ -64,13 +64,22 @@ function whatIf(trade, bars) {
   return { outcome: "не дошла", r: round((last[4] - entry) * dir / risk), at: null, best: round(best) };
 }
 
+// Таймфрейм входа по полю «Модель входа». До 28.12.2026 кнопки M1 не было, и её писали руками:
+// «m1», «м1 бос», «1m 2 конфирма». Модель 5m с подтверждением на 1m — это вход по M5.
+// Та же функция есть в кабинете (dash/web/app.js), менять вместе.
+function entryTf(text) {
+  const s = String(text || "").toLowerCase().replace(/м/g, "m");
+  return /5m|m5/.test(s) ? "M5" : /1m|m1/.test(s) ? "M1" : null;
+}
+
 // Строка для сообщения бота: что было и что было бы. Разница в процентах — средняя по пропам.
 function describe(trade, w) {
   const rs = trade.accounts.filter(a => a.rr !== null);
   const fact = rs.reduce((s, a) => s + a.rr, 0) / rs.length;
   const n = (x, d) => (x > 0 ? "+" : x < 0 ? "−" : "") + Math.abs(x).toFixed(d).replace(".", ",");
   const day = trade.openedAt.slice(8, 10) + "." + trade.openedAt.slice(5, 7);
-  const head = `${trade.pair} ${trade.plan.side}, ${day} ${trade.openedAt.slice(11, 16)}\nВышел: ${n(round(fact), 2)}R. `;
+  const tf = entryTf(trade.entryClass);
+  const head = `${trade.pair} ${trade.plan.side}, ${day} ${trade.openedAt.slice(11, 16)}${tf ? ", вход " + tf : ""}\nВышел: ${n(round(fact), 2)}R. `;
   if (w.outcome === "не проверить") return { text: head + `Проверить не могу: ${w.why}.`, diff: null, pct: null };
   // На личном депозите риск на сделку в разы больше, чем на пропах: в среднем проценте он всё перекроет.
   const props = rs.filter(a => a.prop !== "ЛД"), base = props.length ? props : rs;
@@ -85,4 +94,4 @@ function describe(trade, w) {
 
 function round(x) { return Math.round(x * 100) / 100; }
 
-module.exports = { exitedEarly, whatIf, describe, entryIndex, dayEnd, unix };
+module.exports = { exitedEarly, whatIf, describe, entryTf, entryIndex, dayEnd, unix };

@@ -23,7 +23,7 @@ const now = () => iso(new Date());
 
 let D = null;
 const h = new URLSearchParams(location.hash.slice(1));
-const Q = { v: h.get('v') || 'o', p: h.get('p') || 'm', a: h.get('a') || 'Все', d: h.get('d') || '', f: h.get('f') || '', t: h.get('t') || '', pair: '', ses: '', gr: '', res: '', cal: '', n: 20 };
+const Q = { v: h.get('v') || 'o', p: h.get('p') || 'm', a: h.get('a') || 'Все', d: h.get('d') || '', f: h.get('f') || '', t: h.get('t') || '', pair: '', ses: '', gr: '', res: '', tf: '', cal: '', n: 20 };
 
 function range() {
   const t = new Date(), y = t.getFullYear(), m = t.getMonth();
@@ -123,18 +123,32 @@ function exit(i) {
 }
 const pc = n => { const t = Math.abs(n).toFixed(1).replace('.', ','); return (t === '0,0' ? '' : n > 0 ? '+' : '−') + t + '%'; };
 const verdict = d => Math.abs(d) < .1 ? ['без разницы', ''] : d > 0 ? ['упустил', 'r'] : ['сберёг', 'g'];
+// Та же функция есть в whatif.js (сообщения бота), менять вместе. Модель 5m с подтверждением на 1m — это M5.
+function entryTf(t) {
+  const s = String(t.entryClass || '').toLowerCase().replace(/м/g, 'm');
+  return /5m|m5/.test(s) ? 'M5' : /1m|m1/.test(s) ? 'M1' : NONE;
+}
 const heldText = w => w.outcome === 'не дошла' ? 'не дошла, к концу дня' : w.outcome;
 function exits() {
-  const all = items().filter(inRange).map(i => ({ i, e: exit(i) })).filter(z => z.e).reverse(), x = all.filter(z => z.e.held !== null), un = all.length - x.length;
-  if (!all.length) return '<div class="c">За этот период нет проверенных ранних выходов. Бот проверяет их на следующее утро.</div>';
+  const every = items().filter(inRange).map(i => ({ i, e: exit(i), tf: entryTf(i.t) })).filter(z => z.e).reverse();
+  const all = every.filter(z => !Q.tf || z.tf === Q.tf), x = all.filter(z => z.e.held !== null), un = all.length - x.length;
+  if (!every.length) return '<div class="c">За этот период нет проверенных ранних выходов. Бот проверяет их на следующее утро.</div>';
   const d = sum(x, z => z.e.diff), p = sum(x, z => z.e.pct), bad = x.filter(z => z.e.diff >= .1), ok = x.filter(z => z.e.diff <= -.1);
   const tile = (n, v, sub, c = '') => `<div class="c"><span class="m">${n}</span><div class="v ${c}">${v}</div><span class="m">${sub}</span></div>`;
   const kinds = [['Вышел в б/у', z => Math.abs(z.i.r) <= .3], ['Вышел в плюс, не дождался тейка', z => z.i.r > .3], ['Вышел в минус, не дождался стопа', z => z.i.r < -.3]];
-  return `<div class="k">${tile('Ранних выходов', x.length, un ? `ещё ${un} проверить нельзя` : 'проверены все')}${tile('Выход помог', ok.length, `сберёг ${rr(-sum(ok, z => z.e.diff)).replace('+', '')}`)}${tile('Выход помешал', bad.length, `упустил ${rr(sum(bad, z => z.e.diff)).replace('+', '')}`)}${tile('Дошли бы до тейка', x.filter(z => z.e.w.outcome === 'тейк').length, `до стопа ${x.filter(z => z.e.w.outcome === 'стоп').length}, не дошли ${x.filter(z => z.e.w.outcome === 'не дошла').length}`)}${tile('Если бы всегда держал', rr(d), `к тому, что вышло; ${pc(p)} счёта`, '')}</div>` +
+  const pick = `<div class="fl">${[['', 'Все входы'], ['M1', 'Вход M1'], ['M5', 'Вход M5'], [NONE, 'Вход не указан']].map(([k, n]) => `<button class="chip ${Q.tf === k ? 'on' : ''}" aria-pressed="${Q.tf === k}" data-set="tf=${k}">${n}: ${every.filter(z => !k || z.tf === k).length}</button>`).join('')}</div>`;
+  // Главный вопрос вкладки: оправдан ли б/у, отдельно для входов по M1 и по M5. Фильтр сверху на неё не влияет.
+  const known = every.filter(z => z.e.held !== null && kinds[0][1](z));
+  const be = `<div class="c"><h2>Оправдан ли б/у: M1 и M5 <span class="m">вышел в б/у, а если бы держал</span></h2><div class="tb"><table><thead><tr><th>Вход</th><th>Б/у</th><th>Стоп</th><th>Тейк</th><th>Не дошла</th><th>Если бы держал</th><th>Итог б/у</th></tr></thead><tbody>${['M1', 'M5', NONE].map(k => {
+    const g = known.filter(z => z.tf === k), c = o => g.filter(z => z.e.w.outcome === o).length, df = sum(g, z => z.e.diff), [v, cls] = verdict(df);
+    if (!g.length) return k === NONE ? '' : `<tr><td><b>${k}</b></td><td class="m" colspan="6">пока нет проверенных выходов в б/у</td></tr>`;
+    return `<tr><td><b>${k}</b></td><td>${g.length}</td><td>${c('стоп')}</td><td>${c('тейк')}</td><td>${c('не дошла')}</td><td>${rr(sum(g, z => z.e.held))}</td><td><b class="${cls}">${v}${cls ? ' ' + Math.abs(df).toFixed(1) + 'R' : ''}</b>${g.length < 10 ? ' <span class="m">мало сделок для вывода</span>' : ''}</td></tr>`;
+  }).join('')}</tbody></table></div></div>`;
+  return pick + be + `<div class="k">${tile('Ранних выходов', x.length, un ? `ещё ${un} проверить нельзя` : 'проверены все')}${tile('Выход помог', ok.length, `сберёг ${rr(-sum(ok, z => z.e.diff)).replace('+', '')}`)}${tile('Выход помешал', bad.length, `упустил ${rr(sum(bad, z => z.e.diff)).replace('+', '')}`)}${tile('Дошли бы до тейка', x.filter(z => z.e.w.outcome === 'тейк').length, `до стопа ${x.filter(z => z.e.w.outcome === 'стоп').length}, не дошли ${x.filter(z => z.e.w.outcome === 'не дошла').length}`)}${tile('Если бы всегда держал', rr(d), `к тому, что вышло; ${pc(p)} счёта`, '')}</div>` +
     `<div class="c"><h2>По виду выхода <span class="m">было → стало бы, если держать</span></h2>${kinds.map(([n, f]) => { const g = x.filter(f); return g.length ? `<div class="ln"><span>${n} <span class="m">${g.length} сд.</span></span><b>${rr(sum(g, z => z.i.r))} → ${rr(sum(g, z => z.e.held))}</b></div>` : ''; }).join('')}</div>` +
-    `<div class="c"><div class="tb"><table><thead><tr><th>Дата</th><th>Сделка</th><th>Вышел</th><th>Если бы держал</th><th>Лучший ход</th><th>Итог выхода</th><th>В процентах</th></tr></thead><tbody>${all.map(({ i, e }) => {
+    `<div class="c"><div class="tb"><table><thead><tr><th>Дата</th><th>Сделка</th><th>Вход</th><th>Вышел</th><th>Если бы держал</th><th>Лучший ход</th><th>Итог выхода</th><th>В процентах</th></tr></thead><tbody>${all.map(({ i, e, tf }) => {
       const t = i.t, id = shotId(t.shots.close5m) || shotId(t.shots.m5), name = `${esc(t.pair)} ${t.plan ? esc(t.plan.side) : ''}`;
-      const first = `<tr><td>${dm(t.openedAt)} ${t.openedAt.slice(11, 16)}</td><td>${id ? `<a class="lnk" href="https://www.tradingview.com/x/${id}/" target="_blank" rel="noopener">${name}</a>` : name}</td><td>${rr(i.r, 2)}</td>`;
+      const first = `<tr><td>${dm(t.openedAt)} ${t.openedAt.slice(11, 16)}</td><td>${id ? `<a class="lnk" href="https://www.tradingview.com/x/${id}/" target="_blank" rel="noopener">${name}</a>` : name}</td><td>${tf === NONE ? '—' : tf}</td><td>${rr(i.r, 2)}</td>`;
       if (e.held === null) return first + '<td class="m" colspan="4">проверить нельзя: сетка в журнале не сходится со сделкой</td></tr>';
       const [v, c] = verdict(e.diff);
       return first + `<td>${esc(heldText(e.w))} <b>${rr(e.held, 2)}</b>${e.w.at ? ` <span class="m">в ${e.w.at.slice(11, 16)}</span>` : ''}</td><td>${e.w.best === null ? '—' : rr(e.w.best, 2)}</td><td><b class="${c}">${v}${c ? ' ' + Math.abs(e.diff).toFixed(2) + 'R' : ''}</b></td><td>${pc(e.pct)}</td></tr>`;
