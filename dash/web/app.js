@@ -111,6 +111,35 @@ function accounts() {
       `<p class="m">${esc(r.note || '')}${r.note ? '<br>' : ''}Баланс по журналу${p.snapshotAt ? ', сверен с кабинетом ' + esc(p.snapshotAt.slice(0, 10)) : ', с кабинетом не сверялся'}.</p></div>`;
   }).join('')}</div>`;
 }
+// Ранние выходы: что было бы, если держать до стопа или тейка из сетки. Считает бот утром (whatif.js),
+// здесь только сравнение: held — результат по сетке, diff — разница с тем, что получилось на самом деле.
+const PERSONAL = 'ЛД';                                             // риск на личном депозите в разы больше, средний процент он бы исказил
+function exit(i) {
+  const w = i.t.whatIf, rs = i.done.filter(a => a.rr !== null);
+  if (!w || i.open || !rs.length) return null;
+  if (w.r === null) return { w, held: null };
+  const props = rs.filter(a => a.prop !== PERSONAL), base = props.length ? props : rs;
+  return { w, held: w.r, diff: w.r - i.r, pct: sum(base, a => a.riskPct * (w.r - a.rr)) / base.length };
+}
+const pc = n => { const t = Math.abs(n).toFixed(1).replace('.', ','); return (t === '0,0' ? '' : n > 0 ? '+' : '−') + t + '%'; };
+const verdict = d => Math.abs(d) < .1 ? ['без разницы', ''] : d > 0 ? ['упустил', 'r'] : ['сберёг', 'g'];
+const heldText = w => w.outcome === 'не дошла' ? 'не дошла, к концу дня' : w.outcome;
+function exits() {
+  const all = items().filter(inRange).map(i => ({ i, e: exit(i) })).filter(z => z.e).reverse(), x = all.filter(z => z.e.held !== null), un = all.length - x.length;
+  if (!all.length) return '<div class="c">За этот период нет проверенных ранних выходов. Бот проверяет их на следующее утро.</div>';
+  const d = sum(x, z => z.e.diff), p = sum(x, z => z.e.pct), bad = x.filter(z => z.e.diff >= .1), ok = x.filter(z => z.e.diff <= -.1);
+  const tile = (n, v, sub, c = '') => `<div class="c"><span class="m">${n}</span><div class="v ${c}">${v}</div><span class="m">${sub}</span></div>`;
+  const kinds = [['Вышел в б/у', z => Math.abs(z.i.r) <= .3], ['Вышел в плюс, не дождался тейка', z => z.i.r > .3], ['Вышел в минус, не дождался стопа', z => z.i.r < -.3]];
+  return `<div class="k">${tile('Ранних выходов', x.length, un ? `ещё ${un} проверить нельзя` : 'проверены все')}${tile('Выход помог', ok.length, `сберёг ${rr(-sum(ok, z => z.e.diff)).replace('+', '')}`)}${tile('Выход помешал', bad.length, `упустил ${rr(sum(bad, z => z.e.diff)).replace('+', '')}`)}${tile('Дошли бы до тейка', x.filter(z => z.e.w.outcome === 'тейк').length, `до стопа ${x.filter(z => z.e.w.outcome === 'стоп').length}, не дошли ${x.filter(z => z.e.w.outcome === 'не дошла').length}`)}${tile('Если бы всегда держал', rr(d), `к тому, что вышло; ${pc(p)} счёта`, '')}</div>` +
+    `<div class="c"><h2>По виду выхода <span class="m">было → стало бы, если держать</span></h2>${kinds.map(([n, f]) => { const g = x.filter(f); return g.length ? `<div class="ln"><span>${n} <span class="m">${g.length} сд.</span></span><b>${rr(sum(g, z => z.i.r))} → ${rr(sum(g, z => z.e.held))}</b></div>` : ''; }).join('')}</div>` +
+    `<div class="c"><div class="tb"><table><thead><tr><th>Дата</th><th>Сделка</th><th>Вышел</th><th>Если бы держал</th><th>Лучший ход</th><th>Итог выхода</th><th>В процентах</th></tr></thead><tbody>${all.map(({ i, e }) => {
+      const t = i.t, id = shotId(t.shots.close5m) || shotId(t.shots.m5), name = `${esc(t.pair)} ${t.plan ? esc(t.plan.side) : ''}`;
+      const first = `<tr><td>${dm(t.openedAt)} ${t.openedAt.slice(11, 16)}</td><td>${id ? `<a class="lnk" href="https://www.tradingview.com/x/${id}/" target="_blank" rel="noopener">${name}</a>` : name}</td><td>${rr(i.r, 2)}</td>`;
+      if (e.held === null) return first + '<td class="m" colspan="4">проверить нельзя: сетка в журнале не сходится со сделкой</td></tr>';
+      const [v, c] = verdict(e.diff);
+      return first + `<td>${esc(heldText(e.w))} <b>${rr(e.held, 2)}</b>${e.w.at ? ` <span class="m">в ${e.w.at.slice(11, 16)}</span>` : ''}</td><td>${e.w.best === null ? '—' : rr(e.w.best, 2)}</td><td><b class="${c}">${v}${c ? ' ' + Math.abs(e.diff).toFixed(2) + 'R' : ''}</b></td><td>${pc(e.pct)}</td></tr>`;
+    }).join('')}</tbody></table></div><p class="m">Считается по свечам с графика, где стояла сетка, до конца того же дня. Комиссии и спред не учтены. Процент: средний по пропам, личный депозит входит в него, только если выбран отдельно.</p></div>`;
+}
 const SHOTS = [['close5m', 'Закрытие 5m'], ['close1h', 'Закрытие 1H'], ['m5', '5m'], ['h1', '1H'], ['h4', '4H'], ['d1', '1D'], ['dxyH1', 'DXY 1H'], ['dxyH4', 'DXY 4H'], ['dxyD1', 'DXY 1D']];
 const shotId = u => (/^https:\/\/(?:www\.)?tradingview\.com\/x\/(\w+)/.exec(u || '') || [])[1];
 function trades() {
@@ -124,7 +153,7 @@ function trades() {
     const txt = (n, v) => v ? `<p class="tx"><b>${n}:</b> ${esc(v)}</p>` : '';
     return `<div class="c trd"><div>${id ? `<a href="${url(id)}" target="_blank" rel="noopener"><img loading="lazy" src="https://s3.tradingview.com/snapshots/${id[0].toLowerCase()}/${id}.png" alt="Скрин сделки ${esc(t.pair)} ${dm(t.openedAt)}"></a><div class="sh">${sh.map(a => `<a href="${url(a[0])}" target="_blank" rel="noopener">${a[1]}</a>`).join('')}</div>` : '<span class="m">скринов нет</span>'}</div>` +
       `<div><b style="font-size:16px">${esc(t.pair)} ${t.plan ? esc(t.plan.side) : ''}</b> <span class="m">${dm(t.openedAt)}.${t.openedAt.slice(0, 4)} ${t.openedAt.slice(11, 16)}</span><div class="tags">${[t.session, grade(t) !== NONE && 'Класс ' + t.grade, t.entryClass, t.plan && t.plan.rr !== null && 'План ' + t.plan.rr + 'R'].filter(Boolean).map(z => `<span class="tg">${esc(z)}</span>`).join('')}</div>${txt('За', t.thoughts)}${txt('Против', t.against)}${txt('Вывод', t.notes)}</div>` +
-      `<div>${i.done.length ? `<div class="v ${cl(i.usd)}" style="margin-top:0">${usd(i.usd)}</div><div class="m">${rr(i.r, 2)}</div>` : '<div class="v" style="margin-top:0">открыта</div>'}${i.mine.map(a => `<div class="ln"><span class="m">${esc(a.prop)}</span><b class="${cl(a.usd)}">${a.usd === null ? 'открыта' : usd(a.usd)}</b></div>`).join('')}</div></div>`;
+      `<div>${i.done.length ? `<div class="v ${cl(i.usd)}" style="margin-top:0">${usd(i.usd)}</div><div class="m">${rr(i.r, 2)}</div>` : '<div class="v" style="margin-top:0">открыта</div>'}${(e => e && e.held !== null ? `<div class="ln"><span class="m">Если бы держал</span><b>${rr(e.held, 2)}</b></div>` : '')(exit(i))}${i.mine.map(a => `<div class="ln"><span class="m">${esc(a.prop)}</span><b class="${cl(a.usd)}">${a.usd === null ? 'открыта' : usd(a.usd)}</b></div>`).join('')}</div></div>`;
   }).join('') || '<div class="c">Сделок нет.</div>') + (x.length > Q.n ? `<button class="more" data-set="n=${Q.n + 20}">Показать ещё (${x.length - Q.n})</button>` : '');
 }
 function draw() {
@@ -133,10 +162,10 @@ function draw() {
   const used = [...new Set(D.trades.flatMap(t => t.accounts.map(a => a.prop)))];
   const names = ORDER.filter(n => used.includes(n)).concat(used.filter(n => !ORDER.includes(n)));
   $('acc').innerHTML = btn([['Все', 'Все'], ...names.map(n => [n, D.props.some(p => p.name === n) ? n : n + ' (закрыт)'])], 'p', Q.a, 'a');
-  $('nav').innerHTML = btn([['o', 'Обзор'], ['a', 'Счета'], ['t', 'Сделки']], 't', Q.v, 'v');
+  $('nav').innerHTML = btn([['o', 'Обзор'], ['a', 'Счета'], ['t', 'Сделки'], ...(D.trades.some(t => t.whatIf) ? [['e', 'Ранние выходы']] : [])], 't', Q.v, 'v');
   const at = new Date(D.at * 1000);
   $('upd').textContent = `данные на ${dm(iso(at))} ${at.toTimeString().slice(0, 5)}`;
-  $('m').innerHTML = (D.failed ? '<div class="c warn">Таблица сейчас не отвечает, показаны последние сохранённые данные.</div>' : '') + (Q.v === 'a' ? accounts() : Q.v === 't' ? trades() : overview());
+  $('m').innerHTML = (D.failed ? '<div class="c warn">Таблица сейчас не отвечает, показаны последние сохранённые данные.</div>' : '') + (Q.v === 'a' ? accounts() : Q.v === 't' ? trades() : Q.v === 'e' ? exits() : overview());
   $('tip').hidden = true;
   history.replaceState(null, '', '#' + new URLSearchParams(Object.entries({ v: Q.v, p: Q.p, a: Q.a, d: Q.d, f: Q.f, t: Q.t }).filter(e => e[1])));
 }

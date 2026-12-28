@@ -1228,6 +1228,81 @@ async function remindReport(now = new Date()) {
   } finally { reportBusy = false; }
 }
 
+// Проверка ранних выходов (просьба пользователя 28.12.2026). Утром берём закрытые сделки прошлых
+// дней, где он вышел не по стопу и не по тейку, и смотрим по свечам с его же графика, чем бы
+// кончилось, если держать. Итог — в колонки «Если бы держал…» и сообщением.
+const { exitedEarly, whatIf, describe, dayEnd, unix } = require('./whatif');
+const EXITS_FROM = '08:35', EXITS_LAST = '12:00';
+const EXITS_RETRY = 20 * 60 * 1000;
+const EXITS_SENT_FILE = process.env.EXITS_SENT_FILE || `${__dirname}/exits-checked.txt`;
+let exitsBusy = false, exitsTriedAt = 0;
+
+// Считает непроверенные сделки, пишет в журнал и возвращает [{ trade, w }]. waiting — чего не хватило.
+async function computeExits(now = new Date(), limit = 12) {
+  const res = await sheetsPost({ action: 'weekly', days: 3650 });
+  if (!res || !res.success) throw new Error('таблица не отдала сделки');
+  if (res.data.trades.length && !('whatIf' in res.data.trades[0])) throw new Error('скрипт таблицы старой версии');
+  const todo = res.data.trades.filter(t => !t.whatIf && exitedEarly(t) && dayEnd(t) <= now / 1000).slice(0, limit);
+  const waiting = [], groups = {};
+  for (const t of todo) {
+    const symbol = await symbolFromLink(t.shots.m5);
+    if (!symbol) { waiting.push(`${t.pair}: не открылся скрин входа`); continue; }
+    // Минутные свечи у графика есть примерно за две недели, пятиминутные — за два месяца.
+    const resolution = now / 1000 - unix(t.openedAt) < 8 * 86400 ? '1' : '5';
+    const g = groups[symbol + resolution] = groups[symbol + resolution] || { symbol, resolution, from: Infinity, trades: [] };
+    g.from = Math.min(g.from, unix(t.openedAt) - 4 * 3600);
+    g.trades.push(t);
+  }
+  const done = [];
+  for (const g of Object.values(groups)) {
+    const r = await axios.post(`${WORKER_URL}/bars`, { requests: [{ symbol: g.symbol, resolution: g.resolution, from: g.from }] }, { timeout: 180000, maxContentLength: 50e6 });
+    const { bars, first } = r.data.series[0];
+    for (const t of g.trades) {
+      // Нет начала или конца дня — не гадаем, повторим в следующий раз.
+      if (!bars.length || first > unix(t.openedAt) || bars[bars.length - 1][0] < dayEnd(t) - 4 * 3600) {
+        waiting.push(`${t.pair} ${t.openedAt.slice(0, 10)}: свечей за весь день ещё нет`);
+        continue;
+      }
+      done.push({ trade: t, w: whatIf(t, bars) });
+    }
+  }
+  if (done.length) {
+    const saved = await sheetsPost({ action: 'setWhatIf', items: done.map(({ trade, w }) => ({ row: trade.row, openedAt: trade.openedAt, outcome: w.outcome, r: w.r, at: w.at, best: w.best })) });
+    if (!saved || !saved.success) throw new Error('таблица не записала проверку');
+    if (saved.data.skipped.length) console.error('Проверка выходов, строки не совпали:', saved.data.skipped.join(', '));
+  }
+  return { done, waiting };
+}
+
+function exitsText(done) {
+  const parts = done.map(({ trade, w }) => describe(trade, w)), known = parts.filter(p => p.diff !== null);
+  const diff = known.reduce((s, p) => s + p.diff, 0), n = x => Math.abs(x).toFixed(2).replace('.', ',');
+  return '🔎 Ранние выходы: что было бы, если держать\n\n' + parts.map(p => p.text).join('\n\n') +
+    (known.length > 1 ? `\n\nВсего: ${diff > 0 ? 'упустил' : 'сберёг'} ${n(diff)}R.` : '');
+}
+
+async function checkExits(now = new Date()) {
+  const at = s => { const [h, m] = s.split(':').map(Number); return h * 60 + m; };
+  const minutes = minutesIn(now, 'Europe/Minsk').minutes, chatId = adminChatId();
+  if (!WORKER_URL || !chatId || exitsBusy || minutes < at(EXITS_FROM) || minutes > at(EXITS_LAST) || now - exitsTriedAt < EXITS_RETRY) return;
+  const fs = require('fs'), day = minskDay(now);
+  try { if (fs.readFileSync(EXITS_SENT_FILE, 'utf8').trim() === day) return; } catch (e) { /* ещё не проверяли */ }
+  exitsBusy = true;
+  exitsTriedAt = +now;
+  try {
+    const { done, waiting } = await computeExits(now);
+    if (waiting.length) console.log('Проверка выходов, отложено:', waiting.join('; '));
+    fs.writeFileSync(EXITS_SENT_FILE, day);            // записано в журнал — второй раз за день не считаем
+    if (done.length) for (const part of splitMessage(exitsText(done))) await bot.telegram.sendMessage(chatId, part);
+  } catch (e) {
+    if (minutes + EXITS_RETRY / 60000 > at(EXITS_LAST)) {
+      fs.writeFileSync(EXITS_SENT_FILE, day);
+      await bot.telegram.sendMessage(chatId, '⚠️ Не смог проверить вчерашние ранние выходы, повторю завтра утром.');
+    }
+    throw e;
+  } finally { exitsBusy = false; }
+}
+
 bot.on('document', async (ctx) => {
   if (ctx.chat.id !== adminChatId()) return;           // чужие файлы на диск не пишем
   const doc = ctx.message.document;
@@ -1258,6 +1333,7 @@ function startWatchdog() {
       remindReport().catch(e => console.error('Напоминание об отчёте:', e.message));
       remindMarket().catch(e => console.error('Напоминание о закрытии рынка:', e.message));
       deliverNews().catch(e => console.error('Новости аналитика:', e.message));
+      checkExits().catch(e => console.error('Проверка выходов:', e.message));
     }, REMIND_TICK);
     remindTimer.unref();
   }
@@ -2769,7 +2845,7 @@ module.exports = {
   parseNumber, fmtMoney, fmtPct, fmtRR, formatStats, usdToRiskPct, detectSession, restoreStates,
   checkWorker, notifyAdmin, runCanary, maybeRunCanary, fetchPropInfo, startPropInfo,
   buildMorningDigest, redNewsToday, tfwWindow, assetsHit, loadRulesCards, riskKeyboard, isWeekendInMinsk, FIRMS,
-  deliverNews, remindMarket, marketLines, remindReport, reportReminderText, DEFAULT_PROPS, RULES_ORDER,
+  checkExits, computeExits, exitsText, deliverNews, remindMarket, marketLines, remindReport, reportReminderText, DEFAULT_PROPS, RULES_ORDER,
   fpCalendarLine, fpEventsToday, announceFpCalendar, remindNews, reminderText,
   lookupAvoidingBad, markBadIp
 };

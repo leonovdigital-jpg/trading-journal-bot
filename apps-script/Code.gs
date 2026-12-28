@@ -62,6 +62,11 @@ var FEELINGS_AFTER_TITLE = 'Чувства после:';
 function feelingsBeforeCol() { return filledCol() + 1; }
 function feelingsAfterCol() { return filledCol() + 2; }
 
+// Проверка ранних выходов (с 28.12.2026): что было бы, если держать до стопа или тейка из сетки.
+// Считает и пишет бот на следующее утро (checkExits), руками не заполняется.
+var WHATIF_FIELDS = ['Если бы держал', 'Если бы держал, R', 'Когда дошла', 'Лучший ход, R'];
+function whatIfCol(k) { return feelingsAfterCol() + 1 + k; }
+
 var PROPS_SHEET = 'Props';
 var STATS_SHEET = 'Статистика';
 var PROPS_MAX_ROW = 50;
@@ -284,6 +289,7 @@ function doPost(e) {
     if (data.action === 'fixDatesOnce')  return fixDatesOnce(ss, sheet);
     if (data.action === 'deleteTestRow') return deleteTestRow(sheet, data);
     if (data.action === 'setScreenshots') return remember(cache, cacheKey, setScreenshots(sheet, data));
+    if (data.action === 'setWhatIf')     return setWhatIf(ss, sheet, data);
     if (data.action === 'clearCells')    return clearCells(sheet, data);
     if (data.action === 'setCells')      return setCells(sheet, data);
     if (data.action === 'addAccount')    return remember(cache, cacheKey, addAccount(sheet, data));
@@ -441,6 +447,27 @@ function setCells(sheet, data) {
   }
 
   return createResponse(true, 'cells set', { row: row, written: written });
+}
+
+// { items: [{ row, openedAt, outcome, r, at, best }] }. openedAt сверяем с колонкой A:
+// если строки в таблице сдвинулись, результат не должен попасть в чужую сделку.
+function setWhatIf(ss, sheet, data) {
+  var tz = ss.getSpreadsheetTimeZone(), written = [], skipped = [];
+  ensureColumns(sheet, whatIfCol(WHATIF_FIELDS.length - 1));
+  sheet.getRange(1, whatIfCol(0), 1, WHATIF_FIELDS.length).setValues([WHATIF_FIELDS]).setFontWeight('bold');
+  (data.items || []).forEach(function (it) {
+    var row = Number(it.row), opened = row > 1 && row <= sheet.getLastRow() ? sheet.getRange(row, 1).getValue() : null;
+    if (!(opened instanceof Date) || Utilities.formatDate(opened, tz, "yyyy-MM-dd'T'HH:mm:ss") !== it.openedAt) {
+      skipped.push(it.row);
+      return;
+    }
+    var cell = function (v) { return v === null || v === undefined ? '' : v; };
+    sheet.getRange(row, whatIfCol(0), 1, WHATIF_FIELDS.length)
+      .setValues([[cell(it.outcome), cell(it.r), it.at ? new Date(Number(it.at) * 1000) : '', cell(it.best)]]);
+    sheet.getRange(row, whatIfCol(2)).setNumberFormat('dd.MM.yyyy HH:mm');
+    written.push(row);
+  });
+  return createResponse(true, 'whatif', { written: written, skipped: skipped });
 }
 
 // Точечно стереть ячейки: { row: 58, cols: ['S'] }. Нужно, когда в журнал
@@ -638,6 +665,12 @@ function weeklyTrades(ss, sheet, data) {
         stop: toNumber(row[planCol(2) - 1]),
         target: toNumber(row[planCol(3) - 1]),
         rr: toNumber(row[planCol(4) - 1])
+      },
+      whatIf: isEmpty(row[whatIfCol(0) - 1]) ? null : {
+        outcome: String(row[whatIfCol(0) - 1]),
+        r: toNumber(row[whatIfCol(1) - 1]),
+        at: row[whatIfCol(2) - 1] instanceof Date ? Utilities.formatDate(row[whatIfCol(2) - 1], tz, "yyyy-MM-dd'T'HH:mm:ss") : null,
+        best: toNumber(row[whatIfCol(3) - 1])
       },
       accounts: accounts,
       totalUsd: toNumber(row[totalUsdCol() - 1]),
@@ -1338,7 +1371,7 @@ function addNewTrade(sheet, data) {
     sheet.getRange(lastRow, filledCol()).setValue(String(data.filled));
   }
   if (!isEmpty(data.feelingsBefore)) {
-    ensureColumns(sheet, feelingsAfterCol());
+    ensureColumns(sheet, whatIfCol(WHATIF_FIELDS.length - 1));
     sheet.getRange(1, feelingsBeforeCol()).setValue(FEELINGS_BEFORE_TITLE).setFontWeight('bold');
     sheet.getRange(lastRow, feelingsBeforeCol()).setValue(String(data.feelingsBefore));
   }
@@ -1384,8 +1417,9 @@ function updateTradeResult(sheet, data) {
 
   // чувства после закрытия: так же — при закрытии по частям дописываем через « | »
   if (!isEmpty(data.feelingsAfter)) {
-    ensureColumns(sheet, feelingsAfterCol());
+    ensureColumns(sheet, whatIfCol(WHATIF_FIELDS.length - 1));
     sheet.getRange(1, feelingsAfterCol()).setValue(FEELINGS_AFTER_TITLE).setFontWeight('bold');
+  sheet.getRange(1, whatIfCol(0), 1, WHATIF_FIELDS.length).setValues([WHATIF_FIELDS]).setFontWeight('bold');
     var fCell = sheet.getRange(row, feelingsAfterCol());
     var prevFeel = fCell.getValue();
     fCell.setValue(isEmpty(prevFeel) ? String(data.feelingsAfter) : prevFeel + ' | ' + data.feelingsAfter);
@@ -1668,12 +1702,13 @@ function buildHeaders(sheet) {
     sheet.getRange(1, last + 1, 1, tail).clearContent().setBackground(null);
   }
   // план и класс входа живут правее служебных колонок — их подписи возвращаем
-  ensureColumns(sheet, feelingsAfterCol());
+  ensureColumns(sheet, whatIfCol(WHATIF_FIELDS.length - 1));
   sheet.getRange(1, planCol(0), 1, PLAN_FIELDS.length).setValues([PLAN_FIELDS]).setFontWeight('bold');
   sheet.getRange(1, entryClassCol()).setValue(ENTRY_CLASS_TITLE).setFontWeight('bold');
   sheet.getRange(1, filledCol()).setValue(FILLED_TITLE).setFontWeight('bold');
   sheet.getRange(1, feelingsBeforeCol()).setValue(FEELINGS_BEFORE_TITLE).setFontWeight('bold');
   sheet.getRange(1, feelingsAfterCol()).setValue(FEELINGS_AFTER_TITLE).setFontWeight('bold');
+  sheet.getRange(1, whatIfCol(0), 1, WHATIF_FIELDS.length).setValues([WHATIF_FIELDS]).setFontWeight('bold');
 }
 
 function migrateLegacy(ss, sheet) {

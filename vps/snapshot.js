@@ -500,7 +500,7 @@ async function shoot(page, symbols, opts) {
   }
 }
 
-module.exports = { takeSnapshots, getPage, isLoggedIn };
+module.exports = { takeSnapshots, getPage, isLoggedIn, openLayout };
 
 if (require.main === module) {
   const symbols = process.argv.slice(2);

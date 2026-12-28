@@ -23,3 +23,5 @@ main.w{padding-top:22px;padding-bottom:24px;display:grid;gap:18px;grid-template-
 .cal5{grid-template-columns:repeat(5,minmax(0,1fr)) 1.1fr}.cal7{grid-template-columns:repeat(7,minmax(0,1fr)) 1.1fr}
 @media(max-width:760px){.cal5{grid-template-columns:repeat(5,minmax(0,1fr))}.cal7{grid-template-columns:repeat(7,minmax(0,1fr))}.cal7 .d b{font-size:10px}}
 .hd>div{flex-shrink:0;white-space:nowrap}
+.tb{overflow-x:auto}table{border-collapse:collapse;width:100%;font-variant-numeric:tabular-nums}th{text-align:left;font-size:12px;font-weight:400;color:#5B6272}th,td{padding:9px 12px 9px 0;border-bottom:1px solid #EEF0F4;white-space:nowrap}
+@media(max-width:760px){nav{overflow-x:auto}.t{white-space:nowrap;padding:12px 10px}}

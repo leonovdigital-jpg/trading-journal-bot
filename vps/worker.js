@@ -5,9 +5,12 @@
 //   tfs  — список таймфреймов, по умолчанию ["1h","4h","1d"] (ещё умеет "5m", "15m")
 //   dxy  — символ индекса доллара; null отключает его съёмку (нужно при закрытии сделки)
 // Ключи ответа: таймфрейм актива как есть ("1h"), у DXY с приставкой ("dxy1h").
+// POST /bars { requests: [{ symbol, resolution: "1"|"5", from: unix }] } → { series: [...] }
+//   свечи с того же графика, для проверки ранних выходов
 // GET  /health                     → { ok, loggedIn, busy }
 const express = require("express");
 const { takeSnapshots, getPage, isLoggedIn } = require("./snapshot");
+const { fetchBars } = require("./bars");
 
 const PORT = Number(process.env.WORKER_PORT || 3100);
 const DXY = process.env.DXY_SYMBOL || "CAPITALCOM:DXY";
@@ -85,6 +88,26 @@ app.post("/snapshots", async (req, res) => {
       const msg = e.message.split("\n")[0];
       console.error("ошибка:", msg);
       res.status(500).json({ error: msg });
+    } finally {
+      busy = false;
+    }
+  });
+});
+
+app.post("/bars", (req, res) => {
+  const list = req.body && Array.isArray(req.body.requests) ? req.body.requests : [];
+  const ok = r => r && /^[A-Z][A-Z0-9_]*:[A-Z0-9_.]+!?$/.test(r.symbol) && /^(1|5)$/.test(r.resolution) && Number(r.from) > 0;
+  if (!list.length || list.length > 6 || !list.every(ok)) return res.status(400).json({ error: "неверный запрос свечей" });
+  serialize(async () => {
+    busy = true;
+    const started = Date.now();
+    try {
+      const series = await fetchBars(list.map(r => ({ symbol: r.symbol, resolution: r.resolution, from: Number(r.from) })));
+      console.log(`свечи: ${series.map(s => `${s.symbol} ${s.resolution}м ${s.bars.length}`).join(", ")} за ${((Date.now() - started) / 1000).toFixed(0)} с`);
+      res.json({ series });
+    } catch (e) {
+      console.error("свечи, ошибка:", e.message.split("\n")[0]);
+      res.status(500).json({ error: e.message.split("\n")[0] });
     } finally {
       busy = false;
     }
