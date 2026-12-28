@@ -54,7 +54,15 @@ function parseRss(xml, source) {
 // Регулярные таблицы и реклама платной версии: новостей в них нет
 const JUNK = /interest rate probab|volatil(ity|iy)$|correlation matrix|currency strength|FJElite|^latility$/i;
 
+// Выступления объявляют в обычных СМИ, в биржевых лентах их времени часто нет (28.12.2026 обзор
+// так пропустил пресс-конференцию Трампа по Кубе). Поэтому ищем их в Google News отдельно.
+const google = q => `https://news.google.com/rss/search?q=${encodeURIComponent(q)}&hl=en-US&gl=US&ceid=US:en`;
+const SPEECH = /\d\s*(a\.?m|p\.?m)\b|\bET\b|press conf|news conf|briefing|address|speech|remarks|testi(fy|mony)|to speak|what time/i;
+
 const SOURCES = [
+  { name: 'Google News', only: SPEECH, url: google('Trump (press conference OR briefing OR address OR remarks) (a.m. OR p.m. OR "ET") when:14h') },
+  { name: 'Google News', only: SPEECH, url: google('Trump press conference today what time when:14h') },
+  { name: 'Google News', only: SPEECH, url: google('("Fed chair" OR "Bank of England governor") (speech OR testimony OR "press conference") when:14h') },
   { name: 'FinancialJuice', url: 'https://www.financialjuice.com/feed.ashx?xy=rss' },
   { name: 'Yahoo Finance', url: 'https://feeds.finance.yahoo.com/rss/2.0/headline?s=GC=F&region=US&lang=en-US' },
   { name: 'Yahoo Finance', url: 'https://feeds.finance.yahoo.com/rss/2.0/headline?s=%5EFTSE&region=US&lang=en-US' }
@@ -65,8 +73,9 @@ async function headlines() {
   await Promise.all(SOURCES.map(async s => {
     try {
       const items = parseRss(await get(s.url), s.name);
-      if (!items.length) throw new Error('пустая лента');
-      for (const i of items) if (!JUNK.test(i.title)) all.set(i.key, i);
+      if (!items.length && !s.only) throw new Error('пустая лента');      // поиск вправе ничего не найти
+      const take = items.filter(i => !JUNK.test(i.title) && (!s.only || s.only.test(i.title))).sort((a, b) => b.at - a.at);
+      for (const i of s.only ? take.slice(0, 25) : take) all.set(i.key, i);
     } catch (e) { failed.push(s.name); console.error(`${s.name}: ${e.message}`); }
   }));
   return { items: [...all.values()].sort((a, b) => a.at - b.at), failed: [...new Set(failed)] };
@@ -101,6 +110,30 @@ async function calendar(now) {
       : e.at - now > -3 * 3600 * 1000 && e.at - now < (e.impact === 'High' ? 96 : 36) * 3600 * 1000);
 }
 
+// Расписание президента США (Roll Call Factba.se): только будущее и открытое для прессы
+async function trumpSchedule(now) {
+  const file = path.join(DIR, 'trump.json');
+  let c = null;
+  try { c = JSON.parse(fs.readFileSync(file, 'utf8')); } catch (e) { /* копии ещё нет */ }
+  if (!c || now - c.at > 55 * 60000) {
+    const all = JSON.parse(await get('https://media-cdn.factba.se/rss/json/trump/calendar-full.json'));
+    const from = new Date(+now - 86400000).toISOString().slice(0, 10);
+    c = { at: +now, list: all.filter(e => e.date >= from && e.time && e.type === 'President Schedule')
+      .map(e => ({ date: e.date, time: e.time.slice(0, 5), title: e.details, coverage: e.coverage || '' })) };
+    fs.writeFileSync(file, JSON.stringify(c));
+  }
+  return c.list.map(e => ({ ...e, at: new Date(Date.parse(`${e.date}T${e.time}:00Z`) - offset(now, 'America/New_York')) }))
+    .filter(e => e.at > now && e.at - now < 36 * 3600 * 1000 && !/closed press/i.test(e.coverage) && !/executive time|call time/i.test(e.title))
+    .map(e => ({ at: e.at, country: 'Трамп', impact: 'расписание', title: e.title }));
+}
+
+// Сдвиг пояса от UTC в миллисекундах
+function offset(d, timeZone) {
+  const p = Object.fromEntries(new Intl.DateTimeFormat('en-GB', { timeZone, hourCycle: 'h23', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' })
+    .formatToParts(d).map(x => [x.type, x.value]));
+  return Date.parse(`${p.year}-${p.month}-${p.day}T${p.hour}:${p.minute}:00Z`) - Math.floor(+d / 60000) * 60000;
+}
+
 const QUOTES = { 'Золото (фьючерс GC)': 'GC=F', 'FTSE 100 (индекс)': '%5EFTSE', 'Индекс доллара': 'DX-Y.NYB', 'Фунт к доллару': 'GBPUSD=X', 'Нефть Brent': 'BZ=F' };
 async function prices(now) {
   const out = {};
@@ -120,9 +153,11 @@ async function prices(now) {
 const DIRS = ['вверх', 'вниз', 'нейтрально', 'неясно'];
 const view = { type: 'object', additionalProperties: false, required: ['dir', 'why'], properties: { dir: { enum: DIRS }, why: { type: 'string' } } };
 const SCHEMA = {
-  type: 'object', additionalProperties: false, required: ['summary', 'items'],
+  type: 'object', additionalProperties: false, required: ['summary', 'agenda', 'items'],
   properties: {
     summary: { type: 'string' },
+    agenda: { type: 'array', items: { type: 'object', additionalProperties: false, required: ['refs', 'date', 'time', 'title'],
+      properties: { refs: { type: 'array', items: { type: 'string' } }, date: { type: 'string' }, time: { type: 'string' }, title: { type: 'string' } } } },
     items: { type: 'array', items: {
       type: 'object', additionalProperties: false, required: ['refs', 'title', 'what', 'gold', 'uk100', 'scenarios'],
       properties: {
@@ -145,21 +180,27 @@ const SYSTEM = `Ты новостной аналитик частного тре
 - Сверяйся с ценой. Если рынок идёт против «учебной» реакции, так и напиши и объясни возможную причину, опираясь на данные. Если новость уже отыграна, скажи об этом.
 - Когда силы тянут в разные стороны, ставь «неясно» и назови обе. Не изображай уверенность.
 - Сценарии нужны, когда впереди событие с разными исходами: выход данных, речь, пресс-конференция, ответ на удар. Два-три исхода, для каждого направление и причина. Для данных называй прогноз и прошлое значение из календаря. Если развилки нет или во всех исходах направление обоих рынков неясно, оставь список пустым: такой сценарий ничего не даёт.
-- Время пиши минское. Минск = UTC+3, зимой это Нью-Йорк +8 и Лондон +3, летом Нью-Йорк +7 и Лондон +2. Время события называй, только если оно есть в данных. Если сказано «утром», так и пиши.
+- Время пиши минское, поправка к нему дана в начале данных. У заголовков и календаря время уже минское, а часы ВНУТРИ текста заголовка (9:30 a.m. ET) переводи сам. Время события называй, только если оно есть в данных. Если источники расходятся, верь тем, кто назвал часовой пояс.
 - Не советуй входить, выходить, ставить стоп или менять объём.
+
+agenda — расписание: всё, что начнётся сегодня или завтра и может сдвинуть золото или UK100. Это пресс-конференции и речи Трампа, главы ФРС, Банка Англии и выход важных данных. Для него самое ценное — знать точное время заранее, поэтому просмотри все заголовки на объявленные выступления. date — ГГГГ-ММ-ДД, time — ЧЧ:ММ по Минску, title — кто и о чём, до 80 знаков. Нет точного времени — в agenda не ставь, напиши об этом в what. Обычные встречи и подписания без связи с рынком не бери. К ближайшему важному выступлению в items обязателен пункт со сценариями: что он может сказать и куда тогда пойдут золото и UK100.
 
 Поля: refs — номера заголовков (H1, H2…) и событий календаря (C1…), на которых стоит пункт, минимум один. title — суть до 70 знаков. what — что произошло или ожидается, до 200 знаков. gold.why и uk100.why — почему, до 160 знаков каждое. scenarios: if — условие до 90 знаков без слова «если», с маленькой буквы; why — до 130 знаков. Он читает с телефона, поэтому каждое лишнее слово мешает.`;
 
-function buildPrompt(mode, now, fresh, events, quotes, sent) {
+function buildPrompt(mode, now, fresh, events, quotes, sent, agenda = [], soon = []) {
   const H = fresh.map((i, n) => `H${n + 1} [${stamp(i.at)}, ${i.source}] ${i.title}`);
-  const C = events.map((e, n) => `C${n + 1} [${stamp(e.at)}, ${e.country}, ${e.impact === 'Holiday' ? 'праздник' : e.impact === 'High' ? 'важное' : 'среднее'}] ${e.title}` +
+  const C = events.map((e, n) => `C${n + 1} [${stamp(e.at)}, ${e.country}, ${e.impact === 'Holiday' ? 'праздник' : e.impact === 'High' ? 'важное' : e.impact === 'Medium' ? 'среднее' : e.impact}] ${e.title}` +
     (e.forecast ? `, прогноз ${e.forecast}` : '') + (e.previous ? `, прошлое ${e.previous}` : ''));
   const task = mode === 'morning'
-    ? 'Это утренний обзор. В summary дай общую картину в двух-трёх предложениях, до 350 знаков: что сейчас двигает золото и UK100. В items — до трёх главных тем и событий, важное первым; мелочи вроде новости одной компании со слабым влиянием не бери. Если важного нет, оставь items пустым и скажи об этом в summary.'
+    ? 'Это утренний обзор. Сначала заполни agenda. В summary дай общую картину в двух-трёх предложениях, до 350 знаков: что сейчас двигает золото и UK100. В items — до трёх главных тем и событий, важное первым; мелочи вроде новости одной компании со слабым влиянием не бери. Если важного нет, оставь items пустым и скажи об этом в summary.'
     : 'Это проверка в течение дня. В items — до трёх пунктов и только новое по существу: чего нет в уже отправленном и что меняет картину. Продолжение старой темы бери, только если случился поворот. Важное событие календаря, до которого меньше часа, добавь со сценариями, если их не отправляли за последние три часа. Если ничего такого нет, верни пустой items: лишнее сообщение хуже молчания. summary оставь пустой строкой.';
-  return [`Сейчас ${stamp(now)} по Минску.`, task,
+  const plus = tz => (offset(now, TZ) - offset(now, tz)) / 3600000;
+  return [`Сейчас ${stamp(now)} по Минску, дата ${day(now)}. Минск = Нью-Йорк (ET) + ${plus('America/New_York')} ч = Лондон + ${plus('Europe/London')} ч.`, task,
+    mode === 'day' ? 'В agenda верни только то, чего нет в известном расписании, или событие с изменившимся временем.' : '',
+    soon.length ? `Скоро начнётся: ${soon.map(a => `${a.time} ${a.title}`).join('; ')}. Обязательно дай по нему пункт со сценариями, даже если они уже были: это напоминание перед началом.` : '',
+    '\n## Известное расписание', agenda.map(a => `${a.date} ${a.time} ${a.title}`).join('\n') || 'пусто',
     '\n## Цены', Object.values(quotes).map(q => q.text).join('\n') || 'не загрузились, про реакцию цены не пиши',
-    '\n## Календарь Forex Factory, США и Британия', events === null ? '' : C.join('\n') || 'важных событий впереди нет',
+    '\n## Календарь Forex Factory (США, Британия) и расписание Трампа', events === null ? '' : C.join('\n') || 'важных событий впереди нет',
     '\n## Уже отправлено ему', sent.map(s => `[${stamp(new Date(s.at))}] ${s.text}`).join('\n---\n') || 'ничего',
     '\n## Новые заголовки', H.join('\n') || 'нет'].join('\n');
 }
@@ -180,12 +221,23 @@ const ICON = { 'вверх': '🟢 вверх', 'вниз': '🔴 вниз', 'н
 function grounded(items, fresh, events) {
   return items.map(i => ({ ...i, src: i.refs.map(r => {
     const m = /^([HC])(\d+)$/.exec(r.trim()), x = m && (m[1] === 'H' ? fresh : events)[m[2] - 1];
-    return x && { name: x.source || 'Forex Factory', at: x.at, news: Boolean(x.source) };
+    return x && { name: x.source || (x.country === 'Трамп' ? 'расписание Трампа' : 'Forex Factory'), at: x.at, news: Boolean(x.source) };
   }).filter(Boolean) })).filter(i => i.src.length);
 }
 
-function render(mode, now, answer, items, quotes, failed) {
+// Расписание: только с источником, с разборчивым временем и ещё не начавшееся
+function cleanAgenda(list, fresh, events, now) {
+  return grounded(list, fresh, events).filter(a => /^\d{4}-\d\d-\d\d$/.test(a.date) && /^\d\d:\d\d$/.test(a.time))
+    .map(a => ({ date: a.date, time: a.time, title: a.title, at: Date.parse(`${a.date}T${a.time}:00+03:00`) }))
+    .filter(a => a.at > +now && a.at - now < 48 * 3600 * 1000).sort((a, b) => a.at - b.at);
+}
+
+function render(mode, now, answer, items, quotes, failed, agenda = []) {
   const lines = [mode === 'morning' ? `📰 Обзор новостей, ${part(now, { weekday: 'long', day: '2-digit', month: '2-digit' })}` : '📰 Новости: золото и UK100'];
+  if (agenda.length) {
+    lines.push('', '📅 Впереди, время по Минску:');
+    for (const a of agenda) lines.push(`• ${a.date === day(now) ? 'сегодня' : part(new Date(a.at), { weekday: 'short', day: '2-digit', month: '2-digit' })} в ${a.time}: ${a.title}`);
+  }
   if (mode === 'morning' && answer.summary) lines.push('', answer.summary);
   for (const i of items) {
     lines.push('', `▪️ ${i.title}`, i.what, `Золото ${ICON[i.gold.dir]}: ${i.gold.why}`, `UK100 ${ICON[i.uk100.dir]}: ${i.uk100.why}`);
@@ -215,35 +267,43 @@ async function main() {
   const wd = new Intl.DateTimeFormat('en-US', { timeZone: TZ, weekday: 'short' }).format(now);
   if (!DRY && (wd === 'Sat' || wd === 'Sun' || minutes < FROM || minutes > TO)) return;
 
-  let st = { seen: [], sent: [], morning: '', errors: 0, errorDay: '' };
+  let st = { seen: [], sent: [], agenda: [], morning: '', errors: 0, errorDay: '' };
   try { st = { ...st, ...JSON.parse(fs.readFileSync(STATE, 'utf8')) }; } catch (e) { /* первый запуск */ }
   const save = () => { if (!DRY) { fs.writeFileSync(`${STATE}.tmp`, JSON.stringify(st)); fs.renameSync(`${STATE}.tmp`, STATE); } };
   const mode = process.argv.includes('--morning') || st.morning !== day(now) ? 'morning' : 'day';
 
   try {
-    const [news, quotes, cal] = await Promise.all([headlines(), prices(now), calendar(now).catch(e => { console.error('Календарь:', e.message); return null; })]);
-    const failed = [...news.failed, ...(cal ? [] : ['календарь Forex Factory'])];
+    const [news, quotes, trump, cal] = await Promise.all([headlines(), prices(now), trumpSchedule(now).catch(e => { console.error('Расписание Трампа:', e.message); return null; }), calendar(now).catch(e => { console.error('Календарь:', e.message); return null; })]);
+    const failed = [...news.failed, ...(cal ? [] : ['календарь Forex Factory']), ...(trump ? [] : ['расписание Трампа'])];
     if (!news.items.length && !cal) throw new Error('не открылся ни один источник');
-    const events = cal || [], seen = new Set(st.seen), limit = mode === 'morning' ? FIRST_MS : FRESH_MS;
+    const events = [...(cal || []), ...(trump || [])], seen = new Set(st.seen), limit = mode === 'morning' ? FIRST_MS : FRESH_MS;
     // Утром берём и то, что уже видели: обзор подводит итог ночи (в понедельник — выходных)
     const fresh = news.items.filter(i => now - i.at < limit * (mode === 'morning' && wd === 'Mon' ? 4 : 1) && (mode === 'morning' || !seen.has(i.key))).slice(-150);
-    const soon = events.some(e => e.impact === 'High' && e.at > now && e.at - now <= 3600 * 1000);
+    // Запуски раз в 30 минут, поэтому окно 45: напоминание придёт за 15–45 минут до начала, один раз
+    st.agenda = st.agenda.filter(a => a.at > +now);
+    const soon = st.agenda.filter(a => !a.reminded && a.at - now <= 45 * 60000);
+    const important = events.some(e => e.impact === 'High' && e.at > now && e.at - now <= 3600 * 1000);
 
-    if (mode === 'morning' || fresh.length || soon) {
+    if (mode === 'morning' || fresh.length || soon.length || important) {
       const sent = st.sent.filter(s => now - new Date(s.at) < 20 * 3600 * 1000).slice(-8);
-      const answer = askClaude(buildPrompt(mode, now, fresh, events, quotes, sent));
+      const answer = askClaude(buildPrompt(mode, now, fresh, events, quotes, sent, st.agenda, soon));
       const items = grounded(answer.items, fresh, events).slice(0, 3);
-      if (mode === 'morning' || items.length) {
-        const text = render(mode, now, answer, items, quotes, failed);
+      const known = a => st.agenda.some(k => k.date === a.date && Math.abs(k.at - a.at) < 10 * 60000);
+      const found = cleanAgenda(answer.agenda, fresh, events, now), added = found.filter(a => !known(a));
+      const show = mode === 'morning' ? found : [...soon, ...added].sort((a, b) => a.at - b.at);
+      if (mode === 'morning' || items.length || show.length) {
+        const text = render(mode, now, answer, items, quotes, failed, show);
         if (DRY) console.log(text);
         else {
           send(now, text);
           st.sent = [...st.sent, { at: now.toISOString(), text }].slice(-30);
           const px = Object.fromEntries(Object.entries(quotes).filter(([, q]) => !q.old).map(([k, q]) => [k, q.p]));
+          st.agenda = [...st.agenda, ...added].sort((a, b) => a.at - b.at)
+            .map(a => a.reminded || soon.includes(a) || a.at - now <= 45 * 60000 ? { ...a, reminded: true } : a);
           fs.appendFileSync(CALLS, items.map(i => JSON.stringify({ at: now.toISOString(), title: i.title, gold: i.gold.dir, uk100: i.uk100.dir, px }) + '\n').join(''));
         }
       }
-      console.log(`${mode}: заголовков ${fresh.length}, событий ${events.length}, пунктов ${items.length}`);
+      console.log(`${mode}: заголовков ${fresh.length}, событий ${events.length}, пунктов ${items.length}, в расписании ${found.length}`);
     } else console.log('нового нет');
     // Прочитанное отмечаем только после ответа: сорвался запрос — вернёмся к нему через полчаса
     st.seen = [...new Set([...st.seen, ...news.items.map(i => i.key)])].slice(-1500);
@@ -262,5 +322,5 @@ async function main() {
   }
 }
 
-module.exports = { parseRss, grounded, render, buildPrompt, JUNK };
+module.exports = { parseRss, grounded, cleanAgenda, offset, SPEECH, render, buildPrompt, JUNK };
 if (require.main === module) main().catch(e => { console.error('Сбой:', String(e.message).slice(0, 500)); process.exit(1); });
