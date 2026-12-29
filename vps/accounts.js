@@ -21,7 +21,7 @@ const ACCOUNTS = [
     account: 'FundingPips 2', firm: 'FundingPips', size: '100 000 $',
     plan: '2 Step Flex (новая модель, не Legacy)', stage: 'Phase 1 (позже Phase 2 и Master — правила Master тоже нужны, отдельным блоком)',
     bought: '29.12.2026 — значит, действуют правила новой 2 Step Flex, а не Legacy 2 Step Flex',
-    options: 'выплаты на Master — раз в 14 дней (Bi-Weekly), сплит 80% или 95% не уточнён. НЕТ: выплаты 100% по запросу (On Demand), надстройки Swing и Swap-Free',
+    options: 'выплаты на Master — раз в 14 дней (Bi-Weekly), сплит 80%. НЕТ: выплаты 100% по запросу (On Demand), надстройки Swing и Swap-Free',
     pick: a => /^(2 Step Flex|News Trading|Overnight & Weekend Holding|Responsible Trading Policy|Copy Trading Policy|Expert Advisors|Forbidden Strategies|IP, VPN & Device Use|Max Loss Limit|Daily Loss Limit|Inactivity|Reward Methods|Trading Mechanics|Master Account Setup|Match-Trader)$/i.test(a.title),
     note: 'Платформа Match-Trader. Правила счёта определяются датой покупки. Трейдер торгует те же сделки в ту же сторону на счетах других фирм.',
     notMine: () => false            // pick и так перечисляет статьи поимённо
