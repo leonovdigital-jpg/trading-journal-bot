@@ -443,6 +443,7 @@ const ASSET_CURRENCIES = {
   UK100: ['GBP'],
   USDCHF: ['USD', 'CHF'],
   XAUUSD: ['USD'],
+  US100: ['USD'],
   US30: ['USD']
 };
 
@@ -1648,9 +1649,10 @@ const FOR_QUESTION = '✅ Факторы за? ( 5 МИНУТ ТАЙМЕР)';
 const FEELINGS_BEFORE_QUESTION = '💭 Что я чувствую до входа в сделку?';
 const FEELINGS_AFTER_QUESTION = '💭 Что я чувствую после закрытия сделки?';
 const AGAINST_QUESTION = '🧨🧨 Факторы против?';
-// USDCHF убран 24.12.2026 — пользователь торгует только UK100 и золото. Валюты и символ
+// US100 добавлен 29.12.2026 (график CME_MINI:NQ1!, символ — в symbols.json на сервере).
+// USDCHF убран 24.12.2026 — пользователь им не торгует. Валюты и символ
 // USDCHF оставлены: старые сделки закрываются как раньше, вернуть = дописать сюда.
-const ASSETS = (process.env.ASSETS || 'UK100,XAUUSD').split(',').map(x => x.trim()).filter(Boolean);
+const ASSETS = (process.env.ASSETS || 'UK100,XAUUSD,US100').split(',').map(x => x.trim()).filter(Boolean);
 // Скрин входа бот снимает сам: 5 минут (в пределах сегодняшнего дня), 1h, 4h, 1d.
 // У DXY пятиминутка не нужна — в журнале под него только три колонки.
 const ENTRY_TFS = ['1m', '5m', '1h', '4h', '1d'];

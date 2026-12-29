@@ -16,7 +16,7 @@
 
 В ответе `data.trades` — массив сделок. Поля:
 
-- `openedAt`, `day`, `session` (LO / NY / NYSE / Asia), `pair` (UK100, USDCHF, XAUUSD; в старых сделках бывают US30 и GER40)
+- `openedAt`, `day`, `session` (LO / NY / NYSE / Asia), `pair` (UK100, XAUUSD, US100, USDCHF; в старых сделках бывают US30 и GER40)
 - `grade` — класс позиции, который он сам поставил: A, A (-), Слив (с 19.11.2026;
   в старых сделках вместо «Слив» бывают B и C)
 - `entryClass` — модель входа: `5m инверсия/бос`, `5m инверсия/бос + test 1m confirm`,
@@ -66,7 +66,7 @@
    не выдумывай числа.
 2. Возьми котировки:
    `curl -s -A 'Mozilla/5.0' 'https://query1.finance.yahoo.com/v8/finance/chart/SYMBOL?interval=5m&range=1mo'`
-   Символы: UK100 → `%5EFTSE`, USDCHF → `CHF=X`, XAUUSD → `GC=F`, US30 → `YM=F`, GER40 → `%5EGDAXI`.
+   Символы: UK100 → `%5EFTSE`, USDCHF → `CHF=X`, XAUUSD → `GC=F`, US100 → `NQ=F`, US30 → `YM=F`, GER40 → `%5EGDAXI`.
    В ответе `chart.result[0].timestamp` (unix, UTC) и `chart.result[0].indicators.quote[0]`
    с `high` / `low` / `close`.
 3. ВАЖНО: это другие инструменты, цены смещены. Посчитай поправку: цена фида на момент

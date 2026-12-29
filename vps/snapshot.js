@@ -277,8 +277,9 @@ async function setIndicator(page, prefix, visible) {
 // на вопрос «сколько я упустил, выйдя раньше» ответить было нечем: расстояние до
 // стопа и цели в ценах нигде не записывалось.
 //
-// Размер тика берём из форматировщика цен самого графика: он печатает цену с тем
-// числом знаков, с каким торгуется инструмент (USDCHF — пять, золото — два).
+// Размер тика берём из описания символа: minmov / pricescale. По числу знаков в цене его
+// считать нельзя: у NQ1! два знака, а шаг 0,25 (29.12.2026, стоп вышел в 25 раз ближе).
+// Число знаков — запасной вариант, если описание не прочиталось.
 async function readPosition(page) {
   return page.evaluate(() => {
     try {
@@ -295,6 +296,10 @@ async function readPosition(page) {
         const dot = sample.indexOf(".");
         tick = dot === -1 ? 1 : Math.pow(10, -(sample.length - dot - 1));
       } catch (e) { /* остаёмся на 0.01 */ }
+      try {
+        const info = chart._chartWidget.model().mainSeries().symbolInfo();
+        if (info.minmov > 0 && info.pricescale > 0) tick = info.minmov / info.pricescale;
+      } catch (e) { /* остаёмся на числе знаков */ }
 
       // Инструментов может быть несколько: старый план мог остаться на графике.
       // Берём самый поздний по времени точки входа.

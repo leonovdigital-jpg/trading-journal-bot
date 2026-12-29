@@ -4,7 +4,9 @@
 // UK100 — Лондонская биржа: праздники из официального списка gov.uk, короткие дни по правилу
 // биржи (последний торговый день перед Рождеством и Новым годом, 12:30 Лондона). Совпадает с
 // календарём londonstockexchange.com до 2028 года.
-// Золото — CME Globex: праздники США считаются по правилам, сайт CME роботов не пускает.
+// Золото и US100 — CME Globex: праздники США считаются по правилам, сайт CME роботов не пускает.
+// Дни закрытия у них общие, а в короткие дни индекс закрывается раньше золота: 13:00 и 13:15
+// Нью-Йорка (по сторонним календарям). Страстная пятница для индекса не подтверждена, считаем закрытой.
 // Время — биржевое. У брокера пропа оно может отличаться, об этом говорится в сообщении.
 
 const DAY = 86400000;
@@ -73,6 +75,13 @@ function usCalendar(year) {
   return { closed, early };
 }
 
+// Индексы CME: те же дни, что у золота, но короткий день кончается раньше
+function usIndexCalendar(year) {
+  const { closed, early } = usCalendar(year);
+  for (const d of Object.keys(early)) early[d] = [early[d][0] === '14:30' ? '13:00' : '13:15', early[d][1]];
+  return { closed, early };
+}
+
 const UK_NAMES = {
   "New Year's Day": 'Новый год', 'Good Friday': 'Страстная пятница', 'Easter Monday': 'Пасхальный понедельник',
   'Christmas Day': 'Рождество', 'Boxing Day': 'День подарков'
@@ -98,7 +107,8 @@ function ukCalendar(year, ukEvents) {
 const MARKETS = {
   UK100: { tz: 'Europe/London', open: '08:00', close: '16:30', calendar: ukCalendar, needsUk: true },
   // Торговый день золота начинается накануне в 18:00 Нью-Йорка
-  XAUUSD: { tz: 'America/New_York', open: '18:00', openShift: -1, close: '17:00', calendar: usCalendar }
+  XAUUSD: { tz: 'America/New_York', open: '18:00', openShift: -1, close: '17:00', calendar: usCalendar },
+  US100: { tz: 'America/New_York', open: '18:00', openShift: -1, close: '17:00', calendar: usIndexCalendar }
 };
 
 // Есть ли в списке gov.uk нужный год: без него «праздников нет» было бы неправдой
