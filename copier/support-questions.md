@@ -3,9 +3,9 @@
 ## FundingPips
 
 ```
-Hi! I have a Legacy 2 Step Flex account (Evaluation, cTrader) and I want to be sure I follow your rules.
+Hi! I have a 2 Step Flex account (Evaluation, Match-Trader) and I want to be sure I follow your rules.
 
-I trade my own ideas manually and also have accounts at other prop firms. I always trade in the same direction on all of them, never opposite. I want to use my own tool: I set the stop loss and risk myself on each account, then click one button, and my own cBot on each account calculates the lot size and opens the trade with that stop loss. It does not make trading decisions, it is not a signal service, and nobody else has access to my accounts. I can provide the source code.
+I trade my own ideas manually and also have accounts at other prop firms. I always trade in the same direction on all of them, never opposite. I want to use my own tool: I set the stop loss and risk myself on each account, then click one button, and my own program on each account calculates the lot size and opens the trade with that stop loss. On Match-Trader it would be my own browser extension, running on my computer in my own logged-in session. It does not make trading decisions, it is not a signal service, and nobody else has access to my accounts. I can provide the source code.
 
 1. Is this allowed on Evaluation?
 2. Is it allowed on Master?
