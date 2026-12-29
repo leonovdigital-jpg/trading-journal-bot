@@ -185,7 +185,7 @@ function newRequestId() {
 
 // Список пропов живёт в Apps Script (PROPS) — бот берёт его оттуда,
 // чтобы не держать две копии. Fallback на случай недоступности Sheets.
-const DEFAULT_PROPS = ['FundingPips', 'CFT', 'TFW', 'ЛД'];
+const DEFAULT_PROPS = ['CFT', 'TFW', 'ЛД'];
 let propsCache = null;
 // Размеры аккаунтов (лист Props) — база для пересчёта риска $ → %.
 // После пройденного челленджа размер меняется строкой в Props, поэтому держать их
@@ -457,17 +457,8 @@ const ASSET_CURRENCIES = {
 //   от автоматических браузеров — и с сервера, и отсюда. Обходить её не стали.
 //   Поэтому Forex Factory — подсказка, а сверять надо по их ссылке.
 // Finotive здесь нет: счета закрыты (100k 19.11.2026, Instant 24.12.2026).
+// FundingPips тоже: счёт слит 29.12.2026. Если купит новый — вернуть запись с ownCalendar из git.
 const FIRMS = [
-  // Только валюты активов, а не все. Правило в справке FundingPips — «новость по
-  // затронутой валюте»; первый сотрудник поддержки сказал, что UK100 — это GBP. Второй
-  // «рекомендовал» смотреть все Restricted, но рекомендация не правило, а пользователю
-  // нужно только то, за что наказывают. Переспрашиваем у них да/нет.
-  // ownCalendar: точный список берётся из их кабинета — его читает Safari на Маке
-  // пользователя (mac/fp-calendar). Forex Factory — только запасной вариант, пока
-  // календарь не прочитан, и тогда со значком ≈.
-  { name: 'FundingPips', accounts: ['FundingPips'], calendar: 'Forex Factory', source: 'forexfactory', impacts: ['High'],
-    ownCalendar: 'fundingpips',
-    mark: '≈', note: 'FundingPips считает только свой календарь (метка Restricted), Forex Factory может расходиться — сверь: https://fundingpips.com/economic-calendar' },
   // Crypto Fund Trader (счёт CFT, 2-Phase 100k, куплен 20.11.2026): FAQ — «News trading
   // is allowed»; окно ±2 мин только у программы Ascend. Ловушка — не новости, а хедж
   // (Terms 7.1). Пункт про чужие идеи из строки убран по просьбе пользователя 22.11.2026.
@@ -1108,6 +1099,9 @@ async function marketClosures(now) {
 const minskDayTime = d => new Intl.DateTimeFormat('ru-RU', { timeZone: 'Europe/Minsk', weekday: 'short' }).format(d) + ' ' +
   new Intl.DateTimeFormat('ru-RU', { timeZone: 'Europe/Minsk', day: '2-digit', month: '2-digit' }).format(d) + ' в ' + minskTime(d);
 const MARKET_NOTE = 'Время биржевое, у пропа может отличаться: сверь с расписанием в терминале.';
+// 29.12.2026: биржа открывалась в 11:00, а график брокера — уже в 04:00, с гэпом 34 пункта за стоп.
+// CFT потерял 4,5R вместо 1R, FundingPips слит.
+const GAP_NOTE = 'Гэп проскакивает стоп: 29.12 на UK100 вместо −1R вышло −4,5R. Брокер может открыть UK100 раньше биржи, ночью.';
 
 async function marketLines(now) {
   const { list, failed } = await marketClosures(now);
@@ -1119,6 +1113,7 @@ async function marketLines(now) {
       `${c.early ? ', раньше обычного' : ''}, откроется ${minskDayTime(c.reopenAt)} (${why})`;
   });
   if (lines.length) lines.push(MARKET_NOTE);
+  if (list.some(c => c.closeAt > now)) lines.push('❗ ' + GAP_NOTE);
   if (failed.length) lines.push(`❓ ${failed.join(', ')}: не смог проверить праздники, посмотри расписание в терминале`);
   return lines;
 }
@@ -1129,10 +1124,10 @@ function marketReminderText(c, now, openProps) {
   const lines = [
     `⏰ ${c.asset} закроется в ${minskTime(c.closeAt)}, через ${span}`, '',
     `Причина: ${c.reasons.join(', ')}. Откроется ${minskDayTime(c.reopenAt)}.`,
-    'Пока рынок закрыт, выйти из сделки нельзя, а на открытии стоп может сработать по худшей цене.'
+    'Пока рынок закрыт, выйти из сделки нельзя. ' + GAP_NOTE
   ];
   if (openProps === null) lines.push('', '❓ Открытые сделки проверить не смог, посмотри сам.');
-  else if (openProps.length) lines.push('', `❗ У тебя открыт ${c.asset}: ${openProps.join(', ')}. Реши до закрытия, держать или выйти.`);
+  else if (openProps.length) lines.push('', `❗ У тебя открыт ${c.asset}: ${openProps.join(', ')}. Закрой до закрытия рынка: гэп может слить счёт.`);
   lines.push('', MARKET_NOTE);
   return lines.join('\n');
 }
@@ -1198,7 +1193,7 @@ const REPORT_HHMM = process.env.REPORT_HHMM || '08:30';
 const REPORT_LAST_HHMM = '12:00';                      // бот лежал утром — досылаем до полудня
 const REPORT_SENT_FILE = process.env.REPORT_SENT_FILE || `${__dirname}/report-reminded.txt`;
 const REPORT_DIR = process.env.REPORT_DIR || `${__dirname}/reports`;
-const REPORT_ACCOUNTS = ['FundingPips', 'CFT', 'TFW', 'ЛД'];
+const REPORT_ACCOUNTS = ['CFT', 'TFW', 'ЛД'];
 const REPORT_MAX_BYTES = 10 * 1024 * 1024;
 let reportBusy = false;
 
@@ -2004,9 +1999,9 @@ bot.start((ctx) => {
 // «📋 Правила»: по каждому счёту — только то, за что фирма закроет счёт или срежет
 // выплату. Карточки собирает сервер из официальных текстов фирм (vps/rules-cards.js)
 // и пересобирает сам, когда фирма меняет правила.
-// Это же и список действующих счетов: карточки закрытых (100k challenge, Instant)
+// Это же и список действующих счетов: карточки закрытых (100k challenge, Instant, FundingPips)
 // в таблице могут остаться, но в меню не попадают.
-const RULES_ORDER = ['FundingPips', 'CFT', 'TFW'];
+const RULES_ORDER = ['CFT', 'TFW'];
 
 async function loadRulesCards() {
   const r = await sheetsPost({ action: 'getRulesCards' });
@@ -2845,7 +2840,7 @@ module.exports = {
   parseNumber, fmtMoney, fmtPct, fmtRR, formatStats, usdToRiskPct, detectSession, restoreStates,
   checkWorker, notifyAdmin, runCanary, maybeRunCanary, fetchPropInfo, startPropInfo,
   buildMorningDigest, redNewsToday, tfwWindow, assetsHit, loadRulesCards, riskKeyboard, isWeekendInMinsk, FIRMS,
-  checkExits, computeExits, exitsText, deliverNews, remindMarket, marketLines, remindReport, reportReminderText, DEFAULT_PROPS, RULES_ORDER,
+  checkExits, computeExits, exitsText, deliverNews, remindMarket, marketLines, marketReminderText, remindReport, reportReminderText, DEFAULT_PROPS, RULES_ORDER,
   fpCalendarLine, fpEventsToday, announceFpCalendar, remindNews, reminderText,
   lookupAvoidingBad, markBadIp
 };

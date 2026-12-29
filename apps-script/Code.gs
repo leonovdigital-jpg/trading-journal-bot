@@ -16,8 +16,9 @@ var PROP_DEFAULT_BALANCE = {
 
 // Закрытые счета: их колонки и история в журнале остаются (на позиции колонок
 // завязаны формулы и разметка остальных счетов), но бот их больше не предлагает
-// и не показывает. 100k challenge убран по просьбе пользователя 19.11.2026, Instant — 24.12.2026.
-var RETIRED_PROPS = ['100k challenge', 'Instant'];
+// и не показывает. 100k challenge убран по просьбе пользователя 19.11.2026, Instant — 24.12.2026,
+// FundingPips — 29.12.2026 (слит гэпом UK100 после праздников).
+var RETIRED_PROPS = ['100k challenge', 'Instant', 'FundingPips'];
 function activeProps() {
   return PROPS.filter(function (name) { return RETIRED_PROPS.indexOf(name) === -1; });
 }
