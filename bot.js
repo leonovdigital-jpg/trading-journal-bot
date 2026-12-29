@@ -1317,8 +1317,14 @@ const WORD_FILE = process.env.WORD_FILE || `${__dirname}/words.json`;
 const WORD_FROM = '09:00', WORD_LAST = '13:00', WORD_PAUSE = 2 * 60 * 1000;   // пауза после сводки
 const WORD_NO_DIGEST = '09:20';                        // сводка не ушла — план всё равно спрашиваем
 const WORD_EVENING = '22:00';
-const WORD_QUESTION = '🤝 Цена слова этого дня\n\nЧто ты планируешь сегодня?\n• сколько входов\n• от каких зон\n• что используешь: таймер и так далее\n\n' +
-  'Напиши одним сообщением. В 22:00 спрошу, сдержал ли ты слово.';
+// Вопросы — его, из голосового 29.12.2026
+const WORD_QUESTION = 'Дай слово на сегодня:\n\n' +
+  '1. Какие активы планируешь торговать?\n' +
+  '2. Где и в каких ситуациях будешь использовать таймер 3 минуты? (подсказка: HTF и LTF)\n' +
+  '3. Будешь ли рассматривать реверсные позиции?\n' +
+  '4. Сколько максимум входов сделаешь?\n\n' +
+  'Ответь одним сообщением. В 22:00 спрошу, сдержал ли ты слово.';
+const WORD_TITLE = '🤝 Цена слова этого дня';
 const wordDay = d => new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/Minsk' }).format(d);   // 2026-12-29
 let wordBusy = false, wordSyncAt = 0;
 
@@ -1328,11 +1334,18 @@ function loadWords() {
 function saveWord(day, patch) {
   const fs = require('fs'), all = loadWords();
   all[day] = Object.assign({}, all[day], patch);
-  const keep = Object.fromEntries(Object.entries(all).sort().slice(-60));
-  fs.writeFileSync(`${WORD_FILE}.tmp`, JSON.stringify(keep));
+  fs.writeFileSync(`${WORD_FILE}.tmp`, JSON.stringify(all));   // дни не удаляем: по ним считается уровень
   fs.renameSync(`${WORD_FILE}.tmp`, WORD_FILE);
   return all[day];
 }
+// Уровень как в игре: сдержал слово +1, нарушил −3, ниже нуля не падает. День без плана или без
+// ответа ничего не меняет. Считается заново по всем дням, поэтому исправленный ответ его не портит.
+// Та же функция есть в кабинете (dash/web/app.js), менять вместе.
+function wordLevel(words) {
+  return Object.keys(words).sort().reduce((n, d) => words[d].kept === 'да' ? n + 1 : words[d].kept === 'нет' ? Math.max(0, n - 3) : n, 0);
+}
+const levelLine = () => `🎮 Твой уровень: ${wordLevel(loadWords())}`;
+
 const wordStamp = d => `${wordDay(d)} ${minskTime(d)}`;
 
 async function syncWords() {
@@ -1367,7 +1380,7 @@ async function wordTick(now = new Date()) {
       let ready = minutes >= at(WORD_NO_DIGEST);
       if (digestSentOn() === minskDay(now)) ready = now - require('fs').statSync(DIGEST_SENT_FILE).mtimeMs >= WORD_PAUSE;
       if (!ready) return;
-      const m = await bot.telegram.sendMessage(chatId, WORD_QUESTION);
+      const m = await bot.telegram.sendMessage(chatId, `${WORD_TITLE}\n${levelLine()}\n\n${WORD_QUESTION}`, { reply_markup: entryKeyboard() });
       saveWord(day, { asked: m.message_id });
     } else if (w.text && !w.evening && minutes >= at(WORD_EVENING)) {
       await bot.telegram.sendMessage(chatId, `🤝 Ты сдержал своё слово сегодня?\n\nТвой план:\n${w.text.slice(0, 3500)}`, { reply_markup: wordKeyboard(day) });
@@ -1399,11 +1412,33 @@ bot.action(/^word_([yn])_(\d{4}-\d\d-\d\d)$/, async (ctx) => {
   if (ctx.chat.id !== adminChatId()) return;
   const day = ctx.match[2], kept = ctx.match[1] === 'y' ? 'да' : 'нет', w = loadWords()[day];
   if (!w || !w.text || w.kept === kept) return;
+  const before = wordLevel(loadWords());
   saveWord(day, { kept, keptAt: wordStamp(new Date()), dirty: Date.now() });
+  const after = wordLevel(loadWords());
   await ctx.editMessageReplyMarkup(wordKeyboard(day, kept)).catch(() => {});
-  await ctx.reply(kept === 'да' ? '✅ Слово сдержал. Отметил в кабинете.' : '❌ Слово не сдержал. Отметил в кабинете.');
+  await ctx.reply((kept === 'да' ? '✅ Слово сдержал.' : '❌ Слово не сдержал.') + `\n🎮 Уровень: ${before} → ${after}`);
   wordSyncSoon();
 });
+
+// Кнопка «Цена слова»: уровень и план на сегодня, чтобы сверяться в течение дня. Плана ещё нет —
+// его можно дать отсюда же, пока не наступил вечерний вопрос.
+async function showWord(ctx, now = new Date()) {
+  if (ctx.chat.id !== adminChatId()) return;
+  const day = wordDay(now), w = loadWords()[day] || {}, head = `${WORD_TITLE}\n${levelLine()}`;
+  if (w.text) {
+    const state = w.kept === 'да' ? '\n\n✅ Слово сдержал.' : w.kept === 'нет' ? '\n\n❌ Слово не сдержал.' : '';
+    await ctx.reply(`${head}\n\nТвой план на сегодня:\n${w.text.slice(0, 3500)}${state}`, { reply_markup: entryKeyboard() });
+    return;
+  }
+  const [h, m] = WORD_EVENING.split(':').map(Number);
+  if (isWeekendInMinsk(now) || minutesIn(now, 'Europe/Minsk').minutes >= h * 60 + m) {
+    await ctx.reply(`${head}\n\nНа сегодня плана нет.`, { reply_markup: entryKeyboard() });
+    return;
+  }
+  const sent = await ctx.reply(`${head}\n\nСегодня слово ещё не дано. ${WORD_QUESTION}`, { reply_markup: entryKeyboard() });
+  saveWord(day, { asked: sent.message_id });
+}
+bot.command('slovo', async (ctx) => { await showWord(ctx); });
 
 bot.on('voice', async (ctx) => {
   const w = loadWords()[wordDay(new Date())];
@@ -1767,10 +1802,11 @@ function entryShotOpts(state) {
 
 const ADD_BUTTON = '➕ Аккаунт';
 const RULES_BUTTON = '📋 Правила';
+const WORD_BUTTON = '🤝 Цена слова';
 
 function entryKeyboard() {
   return {
-    keyboard: [[{ text: ENTRY_BUTTON }, { text: ADD_BUTTON }], [{ text: RULES_BUTTON }]],
+    keyboard: [[{ text: ENTRY_BUTTON }, { text: ADD_BUTTON }], [{ text: RULES_BUTTON }, { text: WORD_BUTTON }]],
     resize_keyboard: true, is_persistent: true
   };
 }
@@ -2415,6 +2451,11 @@ bot.on('text', async (ctx) => {
       return;
     }
 
+    if (text.trim() === WORD_BUTTON) {
+      await showWord(ctx);
+      return;
+    }
+
     if (await takeWord(ctx, text, !state.step || state.step === 'idle')) return;
 
 
@@ -2965,7 +3006,7 @@ module.exports = {
   buildMorningDigest, redNewsToday, tfwWindow, assetsHit, loadRulesCards, riskKeyboard, isWeekendInMinsk, FIRMS,
   checkExits, computeExits, exitsText, deliverNews, remindMarket, marketLines, marketReminderText, remindReport, reportReminderText, DEFAULT_PROPS, RULES_ORDER,
   fpCalendarLine, fpEventsToday, announceFpCalendar, remindNews, reminderText,
-  lookupAvoidingBad, markBadIp, wordTick, takeWord, syncWords, loadWords
+  lookupAvoidingBad, markBadIp, wordTick, takeWord, syncWords, loadWords, wordLevel, entryKeyboard
 };
 
 // На своём сервере работаем длинным опросом (BOT_MODE=polling): Telegram не ходит
@@ -2982,6 +3023,7 @@ if (require.main === module) app.listen(PORT, async () => {
   bot.telegram.setMyCommands([
     { command: 'vhod', description: '🧨 Начать вход в сделку' },
     { command: 'dobor', description: '➕ Добавить аккаунт в открытую сделку' },
+    { command: 'slovo', description: '🤝 Мой уровень и план на сегодня' },
     { command: 'pravila', description: '📋 За что закроют счёт или срежут выплату' },
     { command: 'closetrade', description: 'Закрыть сделку' },
     { command: 'stats', description: 'Балансы и месяц по пропам' },

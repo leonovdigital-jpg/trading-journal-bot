@@ -64,6 +64,8 @@ function curve(x) {
 }
 // Слово дня: план с утра и ответ в 22:00, сдержал ли. Пишет бот, в общей копии кабинета этого нет.
 const word = d => (D.words || []).find(w => w.day === d && w.text);
+// Уровень: сдержал +1, нарушил −3, не ниже нуля. Та же функция есть в bot.js, менять вместе.
+const level = () => [...(D.words || [])].sort((a, b) => a.day < b.day ? -1 : 1).reduce((n, w) => w.kept === 'да' ? n + 1 : w.kept === 'нет' ? Math.max(0, n - 3) : n, 0);
 const WORD = { 'да': ['✓', 'g', 'слово сдержал'], 'нет': ['✕', 'r', 'слово не сдержал'], '': ['?', 'm', 'ответа ещё нет'] };
 const wordOf = w => WORD[w.kept] || WORD[''];
 const mark = w => w ? `<em class="wm ${wordOf(w)[1]}" title="${wordOf(w)[2]}">${wordOf(w)[0]}</em>` : '';
@@ -92,7 +94,7 @@ function calendar(all) {
   }
   const said = (D.words || []).filter(w => w.day.startsWith(Q.cal) && w.kept), kept = said.filter(w => w.kept === 'да').length;
   const i = months.indexOf(Q.cal), tot = sum(Object.values(by).flat(), a => a.usd);
-  return `<div class="c"><div class="hd"><h2>Календарь <span class="m">${MON[m - 1]} ${y}, итог ${usd(tot)}${said.length ? `, слово сдержал ${kept} из ${said.length}` : ''}</span></h2><div><button class="ar" data-set="cal=${months[i - 1] || ''}" ${i > 0 ? '' : 'disabled'} aria-label="Предыдущий месяц">←</button><button class="ar" data-set="cal=${months[i + 1] || ''}" ${i < months.length - 1 ? '' : 'disabled'} aria-label="Следующий месяц">→</button></div></div><div class="cal cal${cols}">${out}</div></div>`;
+  return `<div class="c"><div class="hd"><h2>Календарь <span class="m">${MON[m - 1]} ${y}, итог ${usd(tot)}${said.length ? `, слово сдержал ${kept} из ${said.length}` : ''}</span>${(D.words || []).length ? ` <span class="tg">Уровень ${level()}</span>` : ''}</h2><div><button class="ar" data-set="cal=${months[i - 1] || ''}" ${i > 0 ? '' : 'disabled'} aria-label="Предыдущий месяц">←</button><button class="ar" data-set="cal=${months[i + 1] || ''}" ${i < months.length - 1 ? '' : 'disabled'} aria-label="Следующий месяц">→</button></div></div><div class="cal cal${cols}">${out}</div></div>`;
 }
 function split(x, key, title) {
   const o = {}; x.forEach(i => { const k = key(i.t) || NONE; (o[k] = o[k] || []).push(i); });
