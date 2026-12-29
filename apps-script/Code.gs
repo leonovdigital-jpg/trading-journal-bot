@@ -70,6 +70,10 @@ function feelingsAfterCol() { return filledCol() + 2; }
 var WHATIF_FIELDS = ['Если бы держал', 'Если бы держал, R', 'Когда дошла', 'Лучший ход, R'];
 function whatIfCol(k) { return feelingsAfterCol() + 1 + k; }
 
+// Скрин входа на 1 минуте (с 29.12.2026): только у сделок с моделью на минутке. Снимает бот.
+var SHOT_1M_TITLE = 'Скрин входа 1м';
+function shot1mCol() { return whatIfCol(WHATIF_FIELDS.length); }
+
 var PROPS_SHEET = 'Props';
 var STATS_SHEET = 'Статистика';
 var PROPS_MAX_ROW = 50;
@@ -499,12 +503,18 @@ function colIndex(name) {
   return n;
 }
 
+function ensureShot1m(sheet) {
+  ensureColumns(sheet, shot1mCol());
+  sheet.getRange(1, shot1mCol()).setValue(SHOT_1M_TITLE).setFontWeight('bold');
+}
+
 function setScreenshots(sheet, data) {
   var row = String(data.row) === 'last' ? sheet.getLastRow() : Number(data.row);
   if (!row || row < 2 || row > sheet.getLastRow()) return createResponse(false, 'bad row');
 
   var links = data.links || {};
-  var cells = [[COL_SHOT_1H, links.h1], [COL_SHOT_1H + 1, links.h4], [COL_SHOT_1H + 2, links.d1],
+  if (!isEmpty(links.m1)) ensureShot1m(sheet);
+  var cells = [[shot1mCol(), links.m1], [COL_SHOT_5M, links.m5], [COL_SHOT_1H, links.h1], [COL_SHOT_1H + 1, links.h4], [COL_SHOT_1H + 2, links.d1],
                [COL_SHOT_1H + 3, links.dxy1h], [COL_SHOT_1H + 4, links.dxy4h], [COL_SHOT_1H + 5, links.dxy1d],
                [COL_RESULT, links.close5m], [COL_RESULT_1H, links.close1h]];
   var written = [];
@@ -650,6 +660,7 @@ function weeklyTrades(ss, sheet, data) {
       entryClass: String(row[entryClassCol() - 1] || ''),
       filled: String(row[filledCol() - 1] || ''),
       shots: {
+        m1: String(row[shot1mCol() - 1] || ''),
         m5: String(row[COL_SHOT_5M - 1] || ''),
         h1: String(row[COL_SHOT_1H - 1] || ''),
         h4: String(row[COL_SHOT_1H] || ''),
@@ -1378,6 +1389,11 @@ function addNewTrade(sheet, data) {
     sheet.getRange(1, feelingsBeforeCol()).setValue(FEELINGS_BEFORE_TITLE).setFontWeight('bold');
     sheet.getRange(lastRow, feelingsBeforeCol()).setValue(String(data.feelingsBefore));
   }
+  var shot1m = cleanLink(data.screenshot1m);
+  if (shot1m) {
+    ensureShot1m(sheet);
+    sheet.getRange(lastRow, shot1mCol()).setValue(shot1m);
+  }
   applyRowFormulas(sheet, lastRow);
 
   return createResponse(true, 'Trade added', { row: lastRow, accounts: written });
@@ -1705,7 +1721,7 @@ function buildHeaders(sheet) {
     sheet.getRange(1, last + 1, 1, tail).clearContent().setBackground(null);
   }
   // план и класс входа живут правее служебных колонок — их подписи возвращаем
-  ensureColumns(sheet, whatIfCol(WHATIF_FIELDS.length - 1));
+  ensureShot1m(sheet);
   sheet.getRange(1, planCol(0), 1, PLAN_FIELDS.length).setValues([PLAN_FIELDS]).setFontWeight('bold');
   sheet.getRange(1, entryClassCol()).setValue(ENTRY_CLASS_TITLE).setFontWeight('bold');
   sheet.getRange(1, filledCol()).setValue(FILLED_TITLE).setFontWeight('bold');

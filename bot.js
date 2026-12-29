@@ -51,7 +51,7 @@ function restoreStates() {
 
   for (const [chatId, st] of Object.entries(saved)) {
     if (st.pendingShots && st.symbol && WORKER_URL) {
-      st.snapshots = requestSnapshots(st.symbol, dxyOpts(st.symbol));
+      st.snapshots = requestSnapshots(st.symbol, entryShotOpts(st));
       st.snapshots.catch(() => {});
     }
     if (st.pendingCloseShots && st.closingTrade && WORKER_URL) {
@@ -282,16 +282,17 @@ function requestSnapshots(symbol, opts = {}) {
 // Если в момент записи скрины не снялись — бот не просит пользователя ничего делать,
 // а пробует сам: две попытки с паузой, и допишет их в ту же строку, когда получится.
 // Строку знаем точно (её вернул Apps Script), поэтому промахнуться мимо сделки нельзя.
-async function backfillScreenshots(ctx, row, symbol, firstError) {
+async function backfillScreenshots(ctx, row, state, firstError) {
+  const symbol = state.symbol;
   for (let attempt = 1; attempt <= 2; attempt++) {
     await sleep(attempt === 1 ? 20000 : 90000);
     try {
-      const s = await requestSnapshots(symbol, dxyOpts(symbol));
+      const s = await requestSnapshots(symbol, entryShotOpts(state));
       const reply = await sheetsPost({
         action: 'setScreenshots',
         requestId: newRequestId(),
         row: row,
-        links: { h1: s['1h'], h4: s['4h'], d1: s['1d'], dxy1h: s.dxy1h, dxy4h: s.dxy4h, dxy1d: s.dxy1d }
+        links: { m1: s['1m'], m5: s['5m'], h1: s['1h'], h4: s['4h'], d1: s['1d'], dxy1h: s.dxy1h, dxy4h: s.dxy4h, dxy1d: s.dxy1d }
       });
       if (reply && reply.success === true) {
         await ctx.reply(`📸 Скрины досняты и записаны (строка ${reply.data.row}).`).catch(() => {});
@@ -1236,7 +1237,7 @@ async function remindReport(now = new Date()) {
 // Проверка ранних выходов (просьба пользователя 28.12.2026). Утром берём закрытые сделки прошлых
 // дней, где он вышел не по стопу и не по тейку, и смотрим по свечам с его же графика, чем бы
 // кончилось, если держать. Итог — в колонки «Если бы держал…» и сообщением.
-const { exitedEarly, whatIf, describe, dayEnd, unix } = require('./whatif');
+const { exitedEarly, whatIf, describe, entryTf, dayEnd, unix } = require('./whatif');
 const EXITS_FROM = '08:35', EXITS_LAST = '12:00';
 const EXITS_RETRY = 20 * 60 * 1000;
 const EXITS_SENT_FILE = process.env.EXITS_SENT_FILE || `${__dirname}/exits-checked.txt`;
@@ -1439,6 +1440,7 @@ async function uploadToGoogleSheets(trade, links) {
       dxySmt1: links[4] || '',
       dxySmt4: links[5] || '',
       dxySmt1d: links[6] || '',
+      screenshot1m: links[7] || '',
       // План сделки, прочитанный с инструмента позиции на графике. Без него
       // «сколько упустил, выйдя раньше» остаётся прикидкой по картинке.
       plan: trade.plan || null,
@@ -1653,6 +1655,13 @@ const ASSETS = (process.env.ASSETS || 'UK100,XAUUSD').split(',').map(x => x.trim
 const ENTRY_TFS = ['5m', '1h', '4h', '1d'];
 const DXY_TFS = ['1h', '4h', '1d'];
 
+// Что снимать при входе. Вошёл по модели на минутке — ещё и 1m, причём первой:
+// минутный график уезжает быстрее остальных. «5m + test 1m confirm» — это вход по M5.
+function entryShotOpts(state) {
+  const tfs = entryTf(state.entryClass) === 'M1' ? ['1m', ...ENTRY_TFS] : ENTRY_TFS;
+  return Object.assign({ tfs: tfs, dxyTfs: DXY_TFS, todayOnly: true }, dxyOpts(state.symbol));
+}
+
 const ADD_BUTTON = '➕ Аккаунт';
 const RULES_BUTTON = '📋 Правила';
 
@@ -1834,7 +1843,7 @@ async function saveNewTrade(ctx, state) {
     await ctx.reply('⏳ Забираю скрины...');
     try {
       const s = await state.snapshots;
-      links = [s['5m'], s['1h'], s['4h'], s['1d'], s.dxy1h, s.dxy4h, s.dxy1d];
+      links = [s['5m'], s['1h'], s['4h'], s['1d'], s.dxy1h, s.dxy4h, s.dxy1d, s['1m']];
       position = s.__position;
     } catch (error) {
       snapshotError = error.message;
@@ -1876,12 +1885,12 @@ async function saveNewTrade(ctx, state) {
   userStates.set(ctx.chat.id, { step: 'idle', lastRow: result.row });
 
   if (snapshotError && state.symbol && result.row) {
-    backfillScreenshots(ctx, result.row, state.symbol, snapshotError);
+    backfillScreenshots(ctx, result.row, state, snapshotError);
   }
 
   const shots = snapshotError
     ? `\n\n⚠️ Скрины не снялись: ${snapshotError}\nПробую ещё раз сам — напишу, когда добавлю.`
-    : (state.snapshots ? `\n📸 Скрины: 5m, 1h, 4h, 1d${DXY_FOR.includes(state.asset) ? ' + DXY' : ''} — записаны` : '');
+    : (state.snapshots ? `\n📸 Скрины: ${links[7] ? '1m, ' : ''}5m, 1h, 4h, 1d${DXY_FOR.includes(state.asset) ? ' + DXY' : ''} — записаны` : '');
 
   const sessionLine = session ? `\nСессия: ${session}` : '\n⚠️ Время вне твоих сессий — укажи вручную';
 
@@ -2472,10 +2481,7 @@ bot.on('callback_query', async (ctx) => {
       // Съёмку запускаем сразу, как узнали актив: она идёт ~полторы минуты
       // параллельно вопросам про аккаунты и риск и успевает к записи.
       if (state.symbol && WORKER_URL) {
-        state.snapshots = requestSnapshots(state.symbol, Object.assign(
-          { tfs: ENTRY_TFS, dxyTfs: DXY_TFS, todayOnly: true },
-          dxyOpts(state.symbol)
-        ));
+        state.snapshots = requestSnapshots(state.symbol, entryShotOpts(state));
         state.snapshots.catch(() => {});   // разберём при записи, здесь только чтобы не падать
       }
 
@@ -2491,7 +2497,7 @@ bot.on('callback_query', async (ctx) => {
 
       const withDxy = DXY_FOR.includes(state.asset);
       await ctx.reply(state.snapshots
-        ? `⏳ ${state.asset}: снимаю 5m, 1h, 4h, 1d${withDxy ? ' и DXY' : ''} — будут готовы к концу опроса.`
+        ? `⏳ ${state.asset}: снимаю ${entryTf(state.entryClass) === 'M1' ? '1m, ' : ''}5m, 1h, 4h, 1d${withDxy ? ' и DXY' : ''} — будут готовы к концу опроса.`
         : `⚠️ ${state.asset}: не знаю символ брокера, скрины придётся дослать вручную.`);
 
       await ctx.reply('На каких аккаунтах вошёл? (можно несколько)', {

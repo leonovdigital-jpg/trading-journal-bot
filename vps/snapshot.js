@@ -13,7 +13,7 @@ const { chromium } = require("playwright-core");
 
 const CDP = "http://127.0.0.1:9222";
 const OFFSET = 0.15;                                   // сдвиг графика влево: пустое поле справа
-const TF_KEYS = { "5m": "5", "15m": "15", "1h": "60", "4h": "240", "1d": "1D" };
+const TF_KEYS = { "1m": "1", "5m": "5", "15m": "15", "1h": "60", "4h": "240", "1d": "1D" };
 const DEFAULT_TFS = ["1h", "4h", "1d"];
 
 // Кадр старших таймфреймов (1 час и выше): свечи крупнее и справа остаётся пустое
@@ -431,9 +431,9 @@ async function shoot(page, symbols, opts) {
 
     for (const name of symbolTfs) {
       await setInterval_(page, pane, TF_KEYS[name]);
-      // Только 5-минутка: на ней кадр — один сегодняшний день, и далёкие уровни
+      // Только 1 и 5 минут: на 5-минутке кадр — один сегодняшний день, и далёкие уровни
       // индикаторов давят свечи. На старших ТФ эти уровни — нужный контекст.
-      const scalePrev = name === "5m" ? await setScaleSeriesOnly(page, true).catch(() => null) : null;
+      const scalePrev = name === "5m" || name === "1m" ? await setScaleSeriesOnly(page, true).catch(() => null) : null;
       if (scalePrev !== null) scaleRestore = scalePrev;
       await page.keyboard.press("Alt+r");          // вернуть вид к последним барам (и масштаб)
       await page.waitForTimeout(2500);             // даём разметке дорисоваться
@@ -452,7 +452,7 @@ async function shoot(page, symbols, opts) {
         await page.waitForTimeout(1200);
       }
 
-      const htf = name !== "5m" && name !== "15m";
+      const htf = !["1m", "5m", "15m"].includes(name);
       const framed = await frameChart(page, htf ? HTF_BAR_SCALE : 1, htf ? HTF_RIGHT_PCT : LTF_RIGHT_PCT)
         .catch(() => false);
 
