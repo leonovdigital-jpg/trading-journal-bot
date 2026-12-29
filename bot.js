@@ -57,7 +57,7 @@ function restoreStates() {
     if (st.pendingCloseShots && st.closingTrade && WORKER_URL) {
       const symbol = symbolForPair(st.closingTrade.pair);
       if (symbol) {
-        st.closeShots = requestSnapshots(symbol, { tfs: ['5m', '1h'], dxy: null });
+        st.closeShots = requestSnapshots(symbol, { tfs: CLOSE_TFS, dxy: null });
         st.closeShots.catch(() => {});
       }
     }
@@ -1237,7 +1237,7 @@ async function remindReport(now = new Date()) {
 // Проверка ранних выходов (просьба пользователя 28.12.2026). Утром берём закрытые сделки прошлых
 // дней, где он вышел не по стопу и не по тейку, и смотрим по свечам с его же графика, чем бы
 // кончилось, если держать. Итог — в колонки «Если бы держал…» и сообщением.
-const { exitedEarly, whatIf, describe, entryTf, dayEnd, unix } = require('./whatif');
+const { exitedEarly, whatIf, describe, dayEnd, unix } = require('./whatif');
 const EXITS_FROM = '08:35', EXITS_LAST = '12:00';
 const EXITS_RETRY = 20 * 60 * 1000;
 const EXITS_SENT_FILE = process.env.EXITS_SENT_FILE || `${__dirname}/exits-checked.txt`;
@@ -1464,7 +1464,7 @@ async function uploadToGoogleSheets(trade, links) {
   }
 }
 
-async function updateTradeResult(trade, result, results, errors, result1h, feelingsAfter) {
+async function updateTradeResult(trade, result, results, errors, result1h, feelingsAfter, result1m) {
   try {
     const payload = {
       action: 'updateTrade',
@@ -1473,6 +1473,7 @@ async function updateTradeResult(trade, result, results, errors, result1h, feeli
       pair: trade.pair,
       result: result,
       result1h: result1h || '',
+      result1m: result1m || '',
       results: results,
       errors: errors || '',
       feelingsAfter: feelingsAfter || ''
@@ -1652,14 +1653,13 @@ const AGAINST_QUESTION = '🧨🧨 Факторы против?';
 const ASSETS = (process.env.ASSETS || 'UK100,XAUUSD').split(',').map(x => x.trim()).filter(Boolean);
 // Скрин входа бот снимает сам: 5 минут (в пределах сегодняшнего дня), 1h, 4h, 1d.
 // У DXY пятиминутка не нужна — в журнале под него только три колонки.
-const ENTRY_TFS = ['5m', '1h', '4h', '1d'];
+const ENTRY_TFS = ['1m', '5m', '1h', '4h', '1d'];
 const DXY_TFS = ['1h', '4h', '1d'];
+const CLOSE_TFS = ['1m', '5m', '1h'];
 
-// Что снимать при входе. Вошёл по модели на минутке — ещё и 1m, причём первой:
-// минутный график уезжает быстрее остальных. «5m + test 1m confirm» — это вход по M5.
+// Минутка снимается всегда (просьба пользователя 29.12.2026) и первой: она уезжает быстрее остальных.
 function entryShotOpts(state) {
-  const tfs = entryTf(state.entryClass) === 'M1' ? ['1m', ...ENTRY_TFS] : ENTRY_TFS;
-  return Object.assign({ tfs: tfs, dxyTfs: DXY_TFS, todayOnly: true }, dxyOpts(state.symbol));
+  return Object.assign({ tfs: ENTRY_TFS, dxyTfs: DXY_TFS, todayOnly: true }, dxyOpts(state.symbol));
 }
 
 const ADD_BUTTON = '➕ Аккаунт';
@@ -1890,7 +1890,7 @@ async function saveNewTrade(ctx, state) {
 
   const shots = snapshotError
     ? `\n\n⚠️ Скрины не снялись: ${snapshotError}\nПробую ещё раз сам — напишу, когда добавлю.`
-    : (state.snapshots ? `\n📸 Скрины: ${links[7] ? '1m, ' : ''}5m, 1h, 4h, 1d${DXY_FOR.includes(state.asset) ? ' + DXY' : ''} — записаны` : '');
+    : (state.snapshots ? `\n📸 Скрины: 1m, 5m, 1h, 4h, 1d${DXY_FOR.includes(state.asset) ? ' + DXY' : ''} — записаны` : '');
 
   const sessionLine = session ? `\nСессия: ${session}` : '\n⚠️ Время вне твоих сессий — укажи вручную';
 
@@ -1958,6 +1958,7 @@ async function finishClose(ctx, state) {
 
   let result = state.closeResult;
   let result1h = '';
+  let result1m = '';
   let shotsError = null;
 
   if (closeShots) {
@@ -1966,6 +1967,7 @@ async function finishClose(ctx, state) {
       const shots = await closeShots;
       result = shots['5m'];
       result1h = shots['1h'];
+      result1m = shots['1m'];
     } catch (error) {
       shotsError = error.message;
       console.error('Close snapshots failed:', shotsError);
@@ -1974,7 +1976,7 @@ async function finishClose(ctx, state) {
 
   await ctx.reply('⏳ Записываю...');
 
-  const data = await updateTradeResult(trade, result, results, state.closeErrors, result1h, state.closeFeelings);
+  const data = await updateTradeResult(trade, result, results, state.closeErrors, result1h, state.closeFeelings, result1m);
 
   if (!data) {
     await ctx.reply('❌ Ошибка при обновлении таблицы. Попробуй /closetrade ещё раз.');
@@ -1991,7 +1993,7 @@ async function finishClose(ctx, state) {
 
   let text = `✅ ${trade.pair} закрыт:\n` + lines.join('\n');
   if (shotsError) text += `\n\n⚠️ Скрины закрытия не снялись: ${shotsError}`;
-  else if (closeShots) text += `\n📸 Скрины закрытия: 5м и 1ч`;
+  else if (closeShots) text += `\n📸 Скрины закрытия: 1м, 5м и 1ч`;
   if (state.closeErrors) text += `\n\n📝 ${state.closeErrors}`;
   if (state.closeFeelings) text += `\n💭 ${state.closeFeelings}`;
   if (skipped.length > 0) text += `\n\n⏳ Ещё открыто: ${skipped.join(', ')} — закроешь через /closetrade`;
@@ -2100,15 +2102,15 @@ bot.command('shots', async (ctx) => {
     return;
   }
 
-  await ctx.reply(`⏳ ${symbol}: снимаю 1h, 4h, 1d и DXY — около полутора минут.`);
+  await ctx.reply(`⏳ ${symbol}: снимаю 1m, 5m, 1h, 4h, 1d и DXY — около полутора минут.`);
 
   try {
-    const s = await requestSnapshots(symbol, dxyOpts(symbol));
+    const s = await requestSnapshots(symbol, entryShotOpts({ symbol }));
     const reply = await sheetsPost({
       action: 'setScreenshots',
       requestId: newRequestId(),
       row: 'last',
-      links: { h1: s['1h'], h4: s['4h'], d1: s['1d'], dxy1h: s.dxy1h, dxy4h: s.dxy4h, dxy1d: s.dxy1d }
+      links: { m1: s['1m'], m5: s['5m'], h1: s['1h'], h4: s['4h'], d1: s['1d'], dxy1h: s.dxy1h, dxy4h: s.dxy4h, dxy1d: s.dxy1d }
     });
 
     if (!reply || reply.success !== true) {
@@ -2497,7 +2499,7 @@ bot.on('callback_query', async (ctx) => {
 
       const withDxy = DXY_FOR.includes(state.asset);
       await ctx.reply(state.snapshots
-        ? `⏳ ${state.asset}: снимаю ${entryTf(state.entryClass) === 'M1' ? '1m, ' : ''}5m, 1h, 4h, 1d${withDxy ? ' и DXY' : ''} — будут готовы к концу опроса.`
+        ? `⏳ ${state.asset}: снимаю 1m, 5m, 1h, 4h, 1d${withDxy ? ' и DXY' : ''} — будут готовы к концу опроса.`
         : `⚠️ ${state.asset}: не знаю символ брокера, скрины придётся дослать вручную.`);
 
       await ctx.reply('На каких аккаунтах вошёл? (можно несколько)', {
@@ -2708,20 +2710,20 @@ bot.on('callback_query', async (ctx) => {
         : '';
       const head = `✅ Закрываем: ${[trade.pair, trade.position].filter(Boolean).join(' ')} (${trade.session})\n📍 Открыта: ${trade.date} в ${trade.time}\n💼 Открыто на: ${open}${closed}`;
 
-      // Скрины закрытия бот снимает сам — 5м и 1ч по тому же брокеру, что и вход.
+      // Скрины закрытия бот снимает сам — 1м, 5м и 1ч по тому же брокеру, что и вход.
       // Символ помним с открытия; если не знаем (сделка из старых или бот не на сервере),
       // работает прежний путь — просим скрин руками.
       const closeSymbol = WORKER_URL ? symbolForPair(trade.pair) : null;
 
       if (closeSymbol) {
-        state.closeShots = requestSnapshots(closeSymbol, { tfs: ['5m', '1h'], dxy: null });
+        state.closeShots = requestSnapshots(closeSymbol, { tfs: CLOSE_TFS, dxy: null });
         state.closeShots.catch(() => {});
         state.closeResult = '';
         state.closeIdx = 0;
         state.closeResults = [];
         userStates.set(chatId, state);
 
-        await ctx.reply(`${head}\n\n⏳ Скрины закрытия (5м и 1ч) снимаю сам.`);
+        await ctx.reply(`${head}\n\n⏳ Скрины закрытия (1м, 5м и 1ч) снимаю сам.`);
         await askUsdForNext(ctx, state);
         await ack().catch(() => {});
         return;

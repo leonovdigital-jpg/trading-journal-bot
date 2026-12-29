@@ -70,9 +70,11 @@ function feelingsAfterCol() { return filledCol() + 2; }
 var WHATIF_FIELDS = ['Если бы держал', 'Если бы держал, R', 'Когда дошла', 'Лучший ход, R'];
 function whatIfCol(k) { return feelingsAfterCol() + 1 + k; }
 
-// Скрин входа на 1 минуте (с 29.12.2026): только у сделок с моделью на минутке. Снимает бот.
+// Скрины на 1 минуте, вход и закрытие (с 29.12.2026). Снимает бот.
 var SHOT_1M_TITLE = 'Скрин входа 1м';
 function shot1mCol() { return whatIfCol(WHATIF_FIELDS.length); }
+var CLOSE_1M_TITLE = 'Скрин закрытия 1м';
+function close1mCol() { return shot1mCol() + 1; }
 
 var PROPS_SHEET = 'Props';
 var STATS_SHEET = 'Статистика';
@@ -504,8 +506,8 @@ function colIndex(name) {
 }
 
 function ensureShot1m(sheet) {
-  ensureColumns(sheet, shot1mCol());
-  sheet.getRange(1, shot1mCol()).setValue(SHOT_1M_TITLE).setFontWeight('bold');
+  ensureColumns(sheet, close1mCol());
+  sheet.getRange(1, shot1mCol(), 1, 2).setValues([[SHOT_1M_TITLE, CLOSE_1M_TITLE]]).setFontWeight('bold');
 }
 
 function setScreenshots(sheet, data) {
@@ -513,8 +515,8 @@ function setScreenshots(sheet, data) {
   if (!row || row < 2 || row > sheet.getLastRow()) return createResponse(false, 'bad row');
 
   var links = data.links || {};
-  if (!isEmpty(links.m1)) ensureShot1m(sheet);
-  var cells = [[shot1mCol(), links.m1], [COL_SHOT_5M, links.m5], [COL_SHOT_1H, links.h1], [COL_SHOT_1H + 1, links.h4], [COL_SHOT_1H + 2, links.d1],
+  if (!isEmpty(links.m1) || !isEmpty(links.close1m)) ensureShot1m(sheet);
+  var cells = [[shot1mCol(), links.m1], [close1mCol(), links.close1m], [COL_SHOT_5M, links.m5], [COL_SHOT_1H, links.h1], [COL_SHOT_1H + 1, links.h4], [COL_SHOT_1H + 2, links.d1],
                [COL_SHOT_1H + 3, links.dxy1h], [COL_SHOT_1H + 4, links.dxy4h], [COL_SHOT_1H + 5, links.dxy1d],
                [COL_RESULT, links.close5m], [COL_RESULT_1H, links.close1h]];
   var written = [];
@@ -668,6 +670,7 @@ function weeklyTrades(ss, sheet, data) {
         dxyH1: String(row[COL_SHOT_1H + 2] || ''),
         dxyH4: String(row[COL_SHOT_1H + 3] || ''),
         dxyD1: String(row[COL_SHOT_1H + 4] || ''),
+        close1m: String(row[close1mCol() - 1] || ''),
         close5m: String(row[COL_RESULT - 1] || ''),
         close1h: String(row[COL_RESULT_1H - 1] || '')
       },
@@ -1426,6 +1429,11 @@ function updateTradeResult(sheet, data) {
 
   if (cleanLink(data.result1h)) {
     sheet.getRange(row, COL_RESULT_1H).setValue(cleanLink(data.result1h));
+  }
+
+  if (cleanLink(data.result1m)) {
+    ensureShot1m(sheet);
+    sheet.getRange(row, close1mCol()).setValue(cleanLink(data.result1m));
   }
 
   // выводы по сделке: при закрытии по частям дописываем, а не затираем

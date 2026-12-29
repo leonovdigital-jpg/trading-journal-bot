@@ -154,7 +154,7 @@ function exits() {
       return first + `<td>${esc(heldText(e.w))} <b>${rr(e.held, 2)}</b>${e.w.at ? ` <span class="m">в ${e.w.at.slice(11, 16)}</span>` : ''}</td><td>${e.w.best === null ? '—' : rr(e.w.best, 2)}</td><td><b class="${c}">${v}${c ? ' ' + Math.abs(e.diff).toFixed(2) + 'R' : ''}</b></td><td>${pc(e.pct)}</td></tr>`;
     }).join('')}</tbody></table></div><p class="m">Считается по свечам с графика, где стояла сетка, до конца того же дня. Комиссии и спред не учтены. Процент: средний по пропам, личный депозит входит в него, только если выбран отдельно.</p></div>`;
 }
-const SHOTS = [['close5m', 'Закрытие 5m'], ['close1h', 'Закрытие 1H'], ['m1', '1m'], ['m5', '5m'], ['h1', '1H'], ['h4', '4H'], ['d1', '1D'], ['dxyH1', 'DXY 1H'], ['dxyH4', 'DXY 4H'], ['dxyD1', 'DXY 1D']];
+const SHOTS = [['close5m', 'Закрытие 5m'], ['close1m', 'Закрытие 1m'], ['close1h', 'Закрытие 1H'], ['m1', '1m'], ['m5', '5m'], ['h1', '1H'], ['h4', '4H'], ['d1', '1D'], ['dxyH1', 'DXY 1H'], ['dxyH4', 'DXY 4H'], ['dxyD1', 'DXY 1D']];
 const shotId = u => (/^https:\/\/(?:www\.)?tradingview\.com\/x\/(\w+)/.exec(u || '') || [])[1];
 function trades() {
   const base = items().filter(i => Q.d ? i.done.length && i.day === Q.d : inRange(i));
