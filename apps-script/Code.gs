@@ -2,7 +2,7 @@
 
 // Новый счёт — только в КОНЕЦ списка и вместе с action addPropColumns: на позиции
 // колонок завязаны формулы, план и класс входа.
-var PROPS = ['Instant', '100k challenge', 'FundingPips', 'CFT', 'TFW', 'ЛД'];
+var PROPS = ['Instant', '100k challenge', 'FundingPips', 'CFT', 'TFW', 'ЛД', 'FundingPips 2'];
 var PROP_DEFAULT_BALANCE = {
   'Instant': 50000,
   '100k challenge': 100000,
@@ -11,7 +11,9 @@ var PROP_DEFAULT_BALANCE = {
   // The Funded Way, Rapid PRO Way (instant funded) 100k — куплен 21.11.2026
   'TFW': 100000,
   // Личный депозит, не проп: правил фирмы нет (с 15.12.2026)
-  'ЛД': 248
+  'ЛД': 248,
+  // 2 Step Flex 100k на Match-Trader, куплен 29.12.2026 взамен слитого FundingPips
+  'FundingPips 2': 100000
 };
 
 // Закрытые счета: их колонки и история в журнале остаются (на позиции колонок

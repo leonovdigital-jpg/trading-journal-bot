@@ -1,11 +1,12 @@
 'use strict';
 // Правила счетов — из памяти проекта (trade-journal-props) и карточек правил. Меняются руками при смене фазы.
 const RULES = {
+  'FundingPips 2': { plan: '2 Step Flex · Phase 1 · Match-Trader', floor: 88000, goal: 110000, day: '4%' },
   CFT: { plan: '2-Phase · Phase 1', floor: 90000, goal: 108000, day: '5%' },
   TFW: { plan: 'Rapid PRO Way', floor: 97000, atLeast: true, day: '3%', note: 'Порог поднимается за балансом, но не выше 97 000$. Показан худший случай; точный порог — в кабинете TFW.' },
   'ЛД': { plan: 'личный депозит' }
 };
-const ORDER = ['CFT', 'TFW', 'ЛД'];
+const ORDER = ['FundingPips 2', 'CFT', 'TFW', 'ЛД'];
 const GRADES = ['A', 'A (-)', 'B', 'C', 'Слив'], NONE = 'не указано';
 const PER = { w: 'Неделя', m: 'Месяц', q: '3 месяца', a: 'Всё время', c: 'Даты' };
 const MON = ['январь', 'февраль', 'март', 'апрель', 'май', 'июнь', 'июль', 'август', 'сентябрь', 'октябрь', 'ноябрь', 'декабрь'];
@@ -172,7 +173,7 @@ function trades() {
 function draw() {
   const btn = (list, c, k, key) => list.map(([i, n]) => `<button class="${c} ${i === k ? 'on' : ''}" aria-pressed="${i === k}" data-set="${key}=${esc(i)}">${esc(n)}</button>`).join('');
   $('per').innerHTML = btn(Object.entries(PER), 'p', Q.p, 'p') + (Q.p === 'c' ? `<input class="dt" type="date" data-sel="f" value="${esc(Q.f)}" aria-label="С"><input class="dt" type="date" data-sel="t" value="${esc(Q.t)}" aria-label="По">` : '');
-  const used = [...new Set(D.trades.flatMap(t => t.accounts.map(a => a.prop)))];
+  const used = [...new Set([...D.trades.flatMap(t => t.accounts.map(a => a.prop)), ...D.props.map(p => p.name)])];   // новый счёт виден и без сделок
   const names = ORDER.filter(n => used.includes(n)).concat(used.filter(n => !ORDER.includes(n)));
   $('acc').innerHTML = btn([['Все', 'Все'], ...names.map(n => [n, D.props.some(p => p.name === n) ? n : n + ' (закрыт)'])], 'p', Q.a, 'a');
   $('nav').innerHTML = btn([['o', 'Обзор'], ['a', 'Счета'], ['t', 'Сделки'], ...(D.trades.some(t => t.whatIf) ? [['e', 'Ранние выходы']] : [])], 't', Q.v, 'v');

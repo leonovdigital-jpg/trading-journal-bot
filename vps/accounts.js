@@ -7,7 +7,7 @@
 //           аккаунту?» — пришла правка про EXP 001, 1-Step, а у него 2 Step Flex).
 
 // Счета пользователя. Счета Finotive закрыты: 100k challenge 19.11.2026, Instant 24.12.2026.
-// FundingPips слит 29.12.2026, описание счёта — в git.
+// Первый FundingPips (Legacy 2 Step Flex) слит 29.12.2026, описание счёта — в git.
 // Явно просим не включать чужие варианты: иначе памятка
 // раздувается правилами, которые к счёту не относятся.
 // The Funded Way: статьи про другие модели фирмы. «Rapid PRO Way» сюда не попадает:
@@ -15,6 +15,17 @@
 const TFW_OTHER_MODEL = /\b(Rapid Way|Prime Way|Starter Way|Straight Way|Swift( PRO)? Way|Flex Add-On)\b|(?<!Rapid )\bPro Way\b|\b[12]-Step\b/i;
 
 const ACCOUNTS = [
+  {
+    // Куплен 29.12.2026 взамен слитого. Уже НЕ Legacy: статья «2 Step Flex», цель Phase 2 8%,
+    // Profit Concentration Policy (лимит 6 000$ на идею) в ней нет.
+    account: 'FundingPips 2', firm: 'FundingPips', size: '100 000 $',
+    plan: '2 Step Flex (новая модель, не Legacy)', stage: 'Phase 1 (позже Phase 2 и Master — правила Master тоже нужны, отдельным блоком)',
+    bought: '29.12.2026 — значит, действуют правила новой 2 Step Flex, а не Legacy 2 Step Flex',
+    options: 'выплаты на Master — раз в 14 дней (Bi-Weekly), сплит 80% или 95% не уточнён. НЕТ: выплаты 100% по запросу (On Demand), надстройки Swing и Swap-Free',
+    pick: a => /^(2 Step Flex|News Trading|Overnight & Weekend Holding|Responsible Trading Policy|Copy Trading Policy|Expert Advisors|Forbidden Strategies|IP, VPN & Device Use|Max Loss Limit|Daily Loss Limit|Inactivity|Reward Methods|Trading Mechanics|Master Account Setup|Match-Trader)$/i.test(a.title),
+    note: 'Платформа Match-Trader. Правила счёта определяются датой покупки. Трейдер торгует те же сделки в ту же сторону на счетах других фирм.',
+    notMine: () => false            // pick и так перечисляет статьи поимённо
+  },
   {
     // Куплен 20.11.2026. Источник — две страницы (FAQ и Terms) на все программы сразу,
     // поэтому pick берёт обе, а касается ли правка его счёта, решает разбор первой строкой.
