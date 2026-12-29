@@ -1169,7 +1169,7 @@ async function remindMarket(now = new Date()) {
   } finally { marketBusy = false; }
 }
 
-// Новостной аналитик (vps/news-analyst.js) работает под своим пользователем и кладёт готовые
+// Сторож внеплановых событий (vps/news-analyst.js) работает под своим пользователем и кладёт готовые
 // сообщения файлами; отправляет их бот. Старше двух часов не шлём: новость уже отыграна.
 const NEWS_OUTBOX = process.env.NEWS_OUTBOX || '/var/lib/news-analyst';
 const NEWS_SENT_FILE = process.env.NEWS_SENT_FILE || `${__dirname}/news-sent.json`;
@@ -1181,7 +1181,7 @@ async function deliverNews(now = new Date()) {
   if (newsBusy || !chatId) return;
   const fs = require('fs');
   let files;
-  try { files = fs.readdirSync(NEWS_OUTBOX).filter(f => /^\d[\w-]*\.json$/.test(f)).sort(); } catch (e) { return; }   // аналитик не установлен
+  try { files = fs.readdirSync(NEWS_OUTBOX).filter(f => /^\d[\w-]*\.json$/.test(f)).sort(); } catch (e) { return; }   // сторож не установлен
   newsBusy = true;
   try {
     let sent = [];
@@ -1310,6 +1310,106 @@ async function checkExits(now = new Date()) {
   } finally { exitsBusy = false; }
 }
 
+// «Цена слова этого дня» (просьба пользователя 29.12.2026): по будням после утренней сводки бот
+// спрашивает план на день, в 22:00 — сдержал ли слово. Записи лежат на диске и уходят на лист
+// «Слово дня»; не ушло — повторяем, чтобы сбой таблицы не съел запись. Диалог сделки это не трогает.
+const WORD_FILE = process.env.WORD_FILE || `${__dirname}/words.json`;
+const WORD_FROM = '09:00', WORD_LAST = '13:00', WORD_PAUSE = 2 * 60 * 1000;   // пауза после сводки
+const WORD_NO_DIGEST = '09:20';                        // сводка не ушла — план всё равно спрашиваем
+const WORD_EVENING = '22:00';
+const WORD_QUESTION = '🤝 Цена слова этого дня\n\nЧто ты планируешь сегодня?\n• сколько входов\n• от каких зон\n• что используешь: таймер и так далее\n\n' +
+  'Напиши одним сообщением. В 22:00 спрошу, сдержал ли ты слово.';
+const wordDay = d => new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/Minsk' }).format(d);   // 2026-12-29
+let wordBusy = false, wordSyncAt = 0;
+
+function loadWords() {
+  try { return JSON.parse(require('fs').readFileSync(WORD_FILE, 'utf8')); } catch (e) { return {}; }
+}
+function saveWord(day, patch) {
+  const fs = require('fs'), all = loadWords();
+  all[day] = Object.assign({}, all[day], patch);
+  const keep = Object.fromEntries(Object.entries(all).sort().slice(-60));
+  fs.writeFileSync(`${WORD_FILE}.tmp`, JSON.stringify(keep));
+  fs.renameSync(`${WORD_FILE}.tmp`, WORD_FILE);
+  return all[day];
+}
+const wordStamp = d => `${wordDay(d)} ${minskTime(d)}`;
+
+async function syncWords() {
+  for (const [day, w] of Object.entries(loadWords())) {
+    if (!w.dirty) continue;
+    const res = await sheetsPost({ action: 'setWord', day, text: w.text, at: w.at, kept: w.kept || '', keptAt: w.keptAt || '' });
+    if (!res.success) throw new Error(res.message || 'таблица не ответила');
+    // Пока запрос шёл, запись могли дополнить: тогда она уйдёт ещё раз
+    if (loadWords()[day].dirty === w.dirty) saveWord(day, { dirty: 0 });
+  }
+}
+function wordSyncSoon() {
+  wordSyncAt = Date.now();
+  syncWords().catch(e => console.error('Слово дня, таблица:', e.message));
+}
+
+function wordKeyboard(day, kept) {
+  const b = (v, t) => ({ text: kept === v ? `${t} (выбрано)` : t, callback_data: `word_${v === 'да' ? 'y' : 'n'}_${day}` });
+  return { inline_keyboard: [[b('да', '✅ Да'), b('нет', '❌ Нет')]] };
+}
+
+async function wordTick(now = new Date()) {
+  const chatId = adminChatId();
+  if (wordBusy || !chatId) return;
+  wordBusy = true;
+  try {
+    if (Date.now() - wordSyncAt > 10 * 60 * 1000 && Object.values(loadWords()).some(w => w.dirty)) wordSyncSoon();
+    if (isWeekendInMinsk(now)) return;
+    const at = s => { const [h, m] = s.split(':').map(Number); return h * 60 + m; };
+    const minutes = minutesIn(now, 'Europe/Minsk').minutes, day = wordDay(now), w = loadWords()[day] || {};
+    if (!w.asked && !w.text && minutes >= at(WORD_FROM) && minutes <= at(WORD_LAST)) {
+      let ready = minutes >= at(WORD_NO_DIGEST);
+      if (digestSentOn() === minskDay(now)) ready = now - require('fs').statSync(DIGEST_SENT_FILE).mtimeMs >= WORD_PAUSE;
+      if (!ready) return;
+      const m = await bot.telegram.sendMessage(chatId, WORD_QUESTION);
+      saveWord(day, { asked: m.message_id });
+    } else if (w.text && !w.evening && minutes >= at(WORD_EVENING)) {
+      await bot.telegram.sendMessage(chatId, `🤝 Ты сдержал своё слово сегодня?\n\nТвой план:\n${w.text.slice(0, 3500)}`, { reply_markup: wordKeyboard(day) });
+      saveWord(day, { evening: true });
+    }
+  } finally { wordBusy = false; }
+}
+
+// Текст — это план, если им ответили на вопрос бота или вопрос висит, а сделка сейчас не заполняется.
+// Дописать план можно ответом на вопрос или на подтверждение; прежний текст не стирается: слово дано.
+async function takeWord(ctx, text, idle, now = new Date()) {
+  if (ctx.chat.id !== adminChatId()) return false;
+  const day = wordDay(now), w = loadWords()[day];
+  if (!w || !w.asked) return false;
+  const replied = ctx.message.reply_to_message && [w.asked, w.saved].includes(ctx.message.reply_to_message.message_id);
+  if (!replied && (w.text || !idle)) return false;
+  if (w.kept) { await ctx.reply('День уже закрыт, план не меняю.'); return true; }
+  const more = Boolean(w.text);
+  saveWord(day, { text: more ? `${w.text}\n[${minskTime(now)}] ${text.trim()}` : text.trim(), at: w.at || wordStamp(now), dirty: Date.now() });
+  const m = await ctx.reply(more ? '✅ Дописал в план.' : '✅ Слово дано. В 22:00 спрошу, сдержал ли.\n\nНужно дописать: ответь на это сообщение.',
+    { reply_markup: entryKeyboard() });
+  saveWord(day, { saved: m.message_id });
+  wordSyncSoon();
+  return true;
+}
+
+bot.action(/^word_([yn])_(\d{4}-\d\d-\d\d)$/, async (ctx) => {
+  await ctx.answerCbQuery().catch(() => {});
+  if (ctx.chat.id !== adminChatId()) return;
+  const day = ctx.match[2], kept = ctx.match[1] === 'y' ? 'да' : 'нет', w = loadWords()[day];
+  if (!w || !w.text || w.kept === kept) return;
+  saveWord(day, { kept, keptAt: wordStamp(new Date()), dirty: Date.now() });
+  await ctx.editMessageReplyMarkup(wordKeyboard(day, kept)).catch(() => {});
+  await ctx.reply(kept === 'да' ? '✅ Слово сдержал. Отметил в кабинете.' : '❌ Слово не сдержал. Отметил в кабинете.');
+  wordSyncSoon();
+});
+
+bot.on('voice', async (ctx) => {
+  const w = loadWords()[wordDay(new Date())];
+  if (ctx.chat.id === adminChatId() && w && w.asked && !w.text) await ctx.reply('Голосовые я не понимаю. Напиши план текстом или надиктуй через микрофон на клавиатуре.');
+});
+
 bot.on('document', async (ctx) => {
   if (ctx.chat.id !== adminChatId()) return;           // чужие файлы на диск не пишем
   const doc = ctx.message.document;
@@ -1339,8 +1439,9 @@ function startWatchdog() {
       remindNews().catch(e => console.error('Напоминание о новостях:', e.message));
       remindReport().catch(e => console.error('Напоминание об отчёте:', e.message));
       remindMarket().catch(e => console.error('Напоминание о закрытии рынка:', e.message));
-      deliverNews().catch(e => console.error('Новости аналитика:', e.message));
+      deliverNews().catch(e => console.error('Внеплановые события:', e.message));
       checkExits().catch(e => console.error('Проверка выходов:', e.message));
+      wordTick().catch(e => console.error('Слово дня:', e.message));
     }, REMIND_TICK);
     remindTimer.unref();
   }
@@ -2314,6 +2415,8 @@ bot.on('text', async (ctx) => {
       return;
     }
 
+    if (await takeWord(ctx, text, !state.step || state.step === 'idle')) return;
+
 
     if (state.step === 'waiting_risk_custom') {
       const name = state.accSelected[state.riskIdx];
@@ -2862,7 +2965,7 @@ module.exports = {
   buildMorningDigest, redNewsToday, tfwWindow, assetsHit, loadRulesCards, riskKeyboard, isWeekendInMinsk, FIRMS,
   checkExits, computeExits, exitsText, deliverNews, remindMarket, marketLines, marketReminderText, remindReport, reportReminderText, DEFAULT_PROPS, RULES_ORDER,
   fpCalendarLine, fpEventsToday, announceFpCalendar, remindNews, reminderText,
-  lookupAvoidingBad, markBadIp
+  lookupAvoidingBad, markBadIp, wordTick, takeWord, syncWords, loadWords
 };
 
 // На своём сервере работаем длинным опросом (BOT_MODE=polling): Telegram не ходит

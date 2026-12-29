@@ -62,6 +62,12 @@ function curve(x) {
     `<text x="564" y="${Y(last[1]) + 4}" font-size="13" font-weight="600" fill="#10141F">${usd(last[1])}</text><text x="66" y="388" font-size="11" fill="#5B6272">${dm(pt[1][0])}</text><text x="556" y="388" text-anchor="end" font-size="11" fill="#5B6272">${dm(last[0])}</text>` +
     pt.map((p, i) => i ? `<rect x="${X(i) - step / 2}" y="0" width="${step}" height="370" fill="transparent" data-tip="${dm(p[0])}: за день ${usd(by[p[0]])}, всего ${usd(p[1])}"/>` : '').join('') + '</svg>' };
 }
+// Слово дня: план с утра и ответ в 22:00, сдержал ли. Пишет бот, в общей копии кабинета этого нет.
+const word = d => (D.words || []).find(w => w.day === d && w.text);
+const WORD = { 'да': ['✓', 'g', 'слово сдержал'], 'нет': ['✕', 'r', 'слово не сдержал'], '': ['?', 'm', 'ответа ещё нет'] };
+const wordOf = w => WORD[w.kept] || WORD[''];
+const mark = w => w ? `<em class="wm ${wordOf(w)[1]}" title="${wordOf(w)[2]}">${wordOf(w)[0]}</em>` : '';
+const wordCard = d => (w => w ? `<div class="c"><h2>Слово дня <span class="${wordOf(w)[1]}">${wordOf(w)[0]} ${wordOf(w)[2]}</span></h2><p class="tx">${esc(w.text)}</p></div>` : '')(word(d));
 function calendar(all) {
   const months = [...new Set(all.map(i => i.day.slice(0, 7)).concat(now().slice(0, 7)))].sort();
   if (!months.includes(Q.cal)) { const [, t] = range(); Q.cal = months.filter(m => m <= t.slice(0, 7)).pop() || months[0]; }
@@ -75,16 +81,18 @@ function calendar(all) {
     for (let i = 0; i < cols; i++) {
       const d = s + i; if (d < 1 || d > days) { line += '<div></div>'; continue; }
       real = true; const k = `${Q.cal}-${String(d).padStart(2, '0')}`, x = by[k];
-      if (!x) { line += `<div class="d">${d}</div>`; continue; }
+      const w = word(k);
+      if (!x) { line += w ? `<button class="d" data-set="day=${k}" aria-label="${dm(k)}: ${wordOf(w)[2]}, показать план">${d}${mark(w)}<b>&nbsp;</b><span>план</span></button>` : `<div class="d">${d}</div>`; continue; }
       const u = sum(x, a => a.usd); got = got.concat(x);
-      line += `<button class="d ${u > 0 ? 'win' : u < 0 ? 'los' : ''}" data-set="day=${k}" aria-label="${dm(k)}: ${usd(u)}, показать сделки">${d}<b>${usd(u)}</b><span>${x.length} сд.</span></button>`;
+      line += `<button class="d ${u > 0 ? 'win' : u < 0 ? 'los' : ''}" data-set="day=${k}" aria-label="${dm(k)}: ${usd(u)}${w ? ', ' + wordOf(w)[2] : ''}, показать сделки">${d}${mark(w)}<b>${usd(u)}</b><span>${x.length} сд.</span></button>`;
     }
     if (!real) continue;
     const u = sum(got, a => a.usd);
     out += line + `<div class="d wk">Итог<b class="${cl(u)}">${got.length ? usd(u) : '—'}</b><span>${got.length ? got.length + ' сд.' : ''}</span></div>`;
   }
+  const said = (D.words || []).filter(w => w.day.startsWith(Q.cal) && w.kept), kept = said.filter(w => w.kept === 'да').length;
   const i = months.indexOf(Q.cal), tot = sum(Object.values(by).flat(), a => a.usd);
-  return `<div class="c"><div class="hd"><h2>Календарь <span class="m">${MON[m - 1]} ${y}, итог ${usd(tot)}</span></h2><div><button class="ar" data-set="cal=${months[i - 1] || ''}" ${i > 0 ? '' : 'disabled'} aria-label="Предыдущий месяц">←</button><button class="ar" data-set="cal=${months[i + 1] || ''}" ${i < months.length - 1 ? '' : 'disabled'} aria-label="Следующий месяц">→</button></div></div><div class="cal cal${cols}">${out}</div></div>`;
+  return `<div class="c"><div class="hd"><h2>Календарь <span class="m">${MON[m - 1]} ${y}, итог ${usd(tot)}${said.length ? `, слово сдержал ${kept} из ${said.length}` : ''}</span></h2><div><button class="ar" data-set="cal=${months[i - 1] || ''}" ${i > 0 ? '' : 'disabled'} aria-label="Предыдущий месяц">←</button><button class="ar" data-set="cal=${months[i + 1] || ''}" ${i < months.length - 1 ? '' : 'disabled'} aria-label="Следующий месяц">→</button></div></div><div class="cal cal${cols}">${out}</div></div>`;
 }
 function split(x, key, title) {
   const o = {}; x.forEach(i => { const k = key(i.t) || NONE; (o[k] = o[k] || []).push(i); });
@@ -162,7 +170,7 @@ function trades() {
   const uniq = f => [...new Set(base.map(i => f(i.t) || NONE))].sort(), res = i => !i.done.length ? 'открыта' : i.usd > 0 ? 'плюс' : i.usd < 0 ? 'минус' : 'б/у';
   const x = base.filter(i => (!Q.pair || (i.t.pair || NONE) === Q.pair) && (!Q.ses || (i.t.session || NONE) === Q.ses) && (!Q.gr || grade(i.t) === Q.gr) && (!Q.res || res(i) === Q.res)).reverse(), s = stat(x.filter(i => i.done.length));
   const head = `<div class="fl">${Q.d ? `<button class="chip" data-set="day=">День ${dm(Q.d)} ✕</button>` : ''}${opts('pair', 'Актив', uniq(t => t.pair))}${opts('ses', 'Сессия', uniq(t => t.session))}${opts('gr', 'Класс', uniq(grade))}${opts('res', 'Итог', ['плюс', 'минус', 'б/у', 'открыта'])}<span class="m">закрытых ${s.n} · ${usd(s.usd)} · ${rr(s.r)}</span></div>`;
-  return head + (x.slice(0, Q.n).map(i => {
+  return head + (Q.d ? wordCard(Q.d) : '') + (x.slice(0, Q.n).map(i => {
     const t = i.t, sh = SHOTS.map(([k, n]) => [shotId(t.shots[k]), n]).filter(a => a[0]), id = sh.length && sh[0][0], url = a => 'https://www.tradingview.com/x/' + a + '/';
     const txt = (n, v) => v ? `<p class="tx"><b>${n}:</b> ${esc(v)}</p>` : '';
     return `<div class="c trd"><div>${id ? `<a href="${url(id)}" target="_blank" rel="noopener"><img loading="lazy" src="https://s3.tradingview.com/snapshots/${id[0].toLowerCase()}/${id}.png" alt="Скрин сделки ${esc(t.pair)} ${dm(t.openedAt)}"></a><div class="sh">${sh.map(a => `<a href="${url(a[0])}" target="_blank" rel="noopener">${a[1]}</a>`).join('')}</div>` : '<span class="m">скринов нет</span>'}</div>` +

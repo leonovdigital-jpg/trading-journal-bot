@@ -118,9 +118,10 @@ class Journal:
                 return
             try:
                 week, stats = self._ask({"action": "weekly", "days": 3650}), self._ask({"action": "getStats"})
+                words = self._ask({"action": "getWords"})["words"]
                 if self.snap and week["count"] < len(self.snap["trades"]) / 2:
                     raise RuntimeError("сделок стало вдвое меньше — снимок не меняю")
-                snap = {"at": int(time.time()), "trades": week["trades"], "props": stats["props"], "month": stats["month"]}
+                snap = {"at": int(time.time()), "trades": week["trades"], "props": stats["props"], "month": stats["month"], "words": words}
                 tmp = self.path.with_suffix(".tmp")
                 tmp.write_text(json.dumps(snap, ensure_ascii=False))
                 tmp.replace(self.path)

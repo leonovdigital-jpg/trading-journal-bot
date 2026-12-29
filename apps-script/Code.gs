@@ -252,6 +252,8 @@ function doPost(e) {
     if (data.action === 'setRulesCard')  return setRulesCard(ss, data);
     if (data.action === 'getRulesCards') return getRulesCards(ss);
     if (data.action === 'getFpCalendar') return getFpCalendar();
+    if (data.action === 'setWord')       return setWord(ss, data);
+    if (data.action === 'getWords')      return getWords(ss);
     if (data.action === 'markReportSent') return markReportSent(ss, data);
     if (data.action === 'addPropColumns') {
       // test: прогон на копии листа «Traders тест» — без Props и «Статистики»
@@ -791,6 +793,46 @@ function getRulesCards(ss) {
                generatedAt: String(values[i][3]), text: String(values[i][4]) });
   }
   return createResponse(true, 'карточки', out);
+}
+
+/*** Слово дня ***/
+
+// «Цена слова этого дня» (просьба пользователя 29.12.2026): утром он пишет боту план, вечером
+// отвечает, сдержал ли слово. Одна строка на день. Бот присылает запись целиком, поэтому повтор безопасен.
+var WORDS_SHEET = 'Слово дня';
+
+function setWord(ss, data) {
+  var day = String(data.day || '');
+  if (!/^\d{4}-\d\d-\d\d$/.test(day)) return createResponse(false, 'нет даты');
+  var sheet = ss.getSheetByName(WORDS_SHEET);
+  if (!sheet) {
+    sheet = ss.insertSheet(WORDS_SHEET, ss.getSheets().length);
+    sheet.getRange(1, 1, 1, 5).setValues([['День', 'План на день', 'Записан', 'Сдержал слово', 'Ответил']]).setFontWeight('bold');
+    sheet.setColumnWidth(2, 600);
+    sheet.setFrozenRows(1);
+  }
+  var last = sheet.getLastRow(), at = last + 1;
+  var days = last > 1 ? sheet.getRange(2, 1, last - 1, 1).getDisplayValues() : [];
+  for (var i = 0; i < days.length; i++) if (days[i][0] === day) at = i + 2;
+  if (data.remove) {
+    if (at <= last) sheet.deleteRow(at);
+    return createResponse(true, at <= last ? 'удалено' : 'такого дня нет');
+  }
+  // Формат «текст» не даёт дню стать датой, апостроф — плану с «=» стать формулой
+  sheet.getRange(at, 1, 1, 5).setNumberFormat('@').setVerticalAlignment('top')
+    .setValues([[day, String(data.text || '').slice(0, 5000).replace(/^(?=[='+])/, "'"), String(data.at || ''), String(data.kept || ''), String(data.keptAt || '')]]);
+  sheet.getRange(at, 2).setWrap(true);
+  return createResponse(true, 'слово записано', { row: at });
+}
+
+function getWords(ss) {
+  var sheet = ss.getSheetByName(WORDS_SHEET), out = [];
+  if (sheet && sheet.getLastRow() > 1) {
+    sheet.getRange(2, 1, sheet.getLastRow() - 1, 5).getDisplayValues().forEach(function (r) {
+      if (r[0]) out.push({ day: r[0], text: r[1], at: r[2], kept: r[3], keptAt: r[4] });
+    });
+  }
+  return createResponse(true, 'слова', { words: out });
 }
 
 /*** Календарь FundingPips с Мака ***/

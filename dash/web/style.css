@@ -26,3 +26,4 @@ main.w{padding-top:22px;padding-bottom:24px;display:grid;gap:18px;grid-template-
 .tb{overflow-x:auto}table{border-collapse:collapse;width:100%;font-variant-numeric:tabular-nums}th{text-align:left;font-size:12px;font-weight:400;color:#5B6272}th,td{padding:9px 12px 9px 0;border-bottom:1px solid #EEF0F4;white-space:nowrap}
 @media(max-width:760px){nav{overflow-x:auto}.t{white-space:nowrap;padding:12px 10px}}
 .chip.on{background:#3557FF;color:#fff;font-weight:600}
+.wm{float:right;font-style:normal;font-weight:700;font-size:15px;line-height:1}
