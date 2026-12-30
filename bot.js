@@ -1317,15 +1317,58 @@ const WORD_FILE = process.env.WORD_FILE || `${__dirname}/words.json`;
 const WORD_FROM = '09:00', WORD_LAST = '13:00', WORD_PAUSE = 2 * 60 * 1000;   // пауза после сводки
 const WORD_NO_DIGEST = '09:20';                        // сводка не ушла — план всё равно спрашиваем
 const WORD_EVENING = '22:00';
-// Вопросы — его, из голосового 29.12.2026
-const WORD_QUESTION = 'Дай слово на сегодня:\n\n' +
-  '1. Какие активы планируешь торговать?\n' +
-  '2. Где и в каких ситуациях будешь использовать таймер 3 минуты? (подсказка: HTF и LTF)\n' +
-  '3. Будешь ли рассматривать реверсные позиции?\n' +
-  '4. Сколько максимум входов сделаешь?\n' +
-  '5. Будешь ли рассматривать перезаход после стопа от зоны 4 часов, но по контексту?\n' +
-  '6. Как будешь заходить в позицию на LTF? (подсказка: только заранее нарисовав, где будет цена)\n\n' +
-  'Ответь одним сообщением. В 22:00 спрошу, сдержал ли ты слово.';
+// Вопросы — его (29–30.12.2026). Номер вопроса = номер в ответе, поэтому новые добавлять в конец
+const WORD_QUESTIONS = [
+  'Какие активы планируешь торговать?',
+  'Где и в каких ситуациях будешь использовать таймер 3 минуты? (подсказка: HTF и LTF)',
+  'Будешь ли рассматривать реверсные позиции?',
+  'Сколько максимум входов сделаешь?',
+  'Будешь ли рассматривать перезаход после стопа от зоны 4 часов, но по контексту?',
+  'Как будешь заходить в позицию на LTF? (только заранее нарисовав, где будет цена)',
+];
+const WORD_QUESTION = 'Дай слово на сегодня:\n\n' + WORD_QUESTIONS.map((q, i) => `${i + 1}. ${q}`).join('\n') +
+  '\n\nОтветь одним сообщением, каждый ответ с новой строки и с номером:\n1) …\n2) …\n\nВ 22:00 спрошу, сдержал ли ты слово.';
+
+// Разбор плана по номерам: «1) …», «2. …», «3: …», «4 - …» в начале строки. Номеров со знаком нет —
+// пробуем «1 …», «2 …» строго по порядку, затем «1) … 2) …» в одну строку. Дописанное позже
+// («[14:05] 5) …») попадает к своему вопросу. Что не разложилось, уходит в rest: ничего не теряем.
+function splitWord(text) {
+  const n = WORD_QUESTIONS.length, answers = WORD_QUESTIONS.map(() => []), rest = [];
+  text.split(/\n(?=\[\d\d:\d\d\] )/).forEach((part, k) => {
+    const stamp = k ? (part.match(/^\[\d\d:\d\d\] /) || [''])[0] : '';
+    const body = part.slice(stamp.length);
+    const strict = l => { const m = l.match(/^\s*(\d)\s*(?:\)|[.:](?!\d)|[-–—](?=\s))\s*(.*)$/); return m && +m[1] >= 1 && +m[1] <= n ? [+m[1], m[2]] : null; };
+    let lines = body.split('\n'), pick = strict;
+    if (lines.filter(strict).length < 2) {
+      let next = 1;
+      const inline = body.replace(/(^|\s)(\d)\)\s*/g, (m, a, d) => +d === next && next <= n ? (next++, `\n${d}) `) : m);
+      if (next > 2) lines = inline.split('\n');
+      else if (!k && !lines.some(strict)) {
+        let want = 1;
+        const loose = l => { const m = l.match(/^\s*(\d)\s+(.*)$/); return m && +m[1] === want && want <= n ? [want++, m[2]] : null; };
+        if (lines.filter(loose).length > 1) { want = 1; pick = loose; }
+      }
+    }
+    let cur = null, first = true;
+    for (const l of lines) {
+      const hit = pick(l);
+      if (hit) { cur = answers[hit[0] - 1]; cur.push(stamp + hit[1]); }
+      else if (cur) cur.push(l);
+      else if (l.trim()) { rest.push((first ? stamp : '') + l); first = false; }
+    }
+  });
+  const tidy = a => a.join('\n').replace(/\n{2,}/g, '\n').trim();
+  return { answers: answers.map(tidy), rest: tidy(rest) };
+}
+// План для показа (HTML): вопрос жирным, под ним ответ. Режем до разметки, чтобы не порвать теги.
+function wordHtml(text) {
+  const esc = t => t.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+  const cut = text.length > 3000 ? text.slice(0, 3000) + '…' : text;
+  const { answers, rest } = splitWord(cut);
+  if (!answers.some(Boolean)) return esc(cut);         // отвечал без номеров
+  return WORD_QUESTIONS.map((q, i) => `<b>${i + 1}. ${esc(q)}</b>\n${esc(answers[i]) || '— нет ответа'}`).join('\n\n') +
+    (rest ? `\n\n<b>Без номера</b>\n${esc(rest)}` : '');
+}
 const WORD_TITLE = '🤝 Цена слова этого дня';
 const wordDay = d => new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/Minsk' }).format(d);   // 2026-12-29
 let wordBusy = false, wordSyncAt = 0;
@@ -1385,7 +1428,7 @@ async function wordTick(now = new Date()) {
       const m = await bot.telegram.sendMessage(chatId, `${WORD_TITLE}\n${levelLine()}\n\n${WORD_QUESTION}`, { reply_markup: entryKeyboard() });
       saveWord(day, { asked: m.message_id });
     } else if (w.text && !w.evening && minutes >= at(WORD_EVENING)) {
-      await bot.telegram.sendMessage(chatId, `🤝 Ты сдержал своё слово сегодня?\n\nТвой план:\n${w.text.slice(0, 3500)}`, { reply_markup: wordKeyboard(day) });
+      await bot.telegram.sendMessage(chatId, `🤝 Ты сдержал своё слово сегодня?\n\nТвой план:\n\n${wordHtml(w.text)}`, { parse_mode: 'HTML', reply_markup: wordKeyboard(day) });
       saveWord(day, { evening: true });
     }
   } finally { wordBusy = false; }
@@ -1402,7 +1445,7 @@ async function takeWord(ctx, text, idle, now = new Date()) {
   if (w.kept) { await ctx.reply('День уже закрыт, план не меняю.'); return true; }
   const more = Boolean(w.text);
   saveWord(day, { text: more ? `${w.text}\n[${minskTime(now)}] ${text.trim()}` : text.trim(), at: w.at || wordStamp(now), dirty: Date.now() });
-  const m = await ctx.reply(more ? '✅ Дописал в план.' : '✅ Слово дано. В 22:00 спрошу, сдержал ли.\n\nНужно дописать: ответь на это сообщение.',
+  const m = await ctx.reply(more ? '✅ Дописал в план.' : '✅ Слово дано. В 22:00 спрошу, сдержал ли.\n\nНужно дописать: ответь на это сообщение, с номером вопроса.',
     { reply_markup: entryKeyboard() });
   saveWord(day, { saved: m.message_id });
   wordSyncSoon();
@@ -1429,7 +1472,7 @@ async function showWord(ctx, now = new Date()) {
   const day = wordDay(now), w = loadWords()[day] || {}, head = `${WORD_TITLE}\n${levelLine()}`;
   if (w.text) {
     const state = w.kept === 'да' ? '\n\n✅ Слово сдержал.' : w.kept === 'нет' ? '\n\n❌ Слово не сдержал.' : '';
-    await ctx.reply(`${head}\n\nТвой план на сегодня:\n${w.text.slice(0, 3500)}${state}`, { reply_markup: entryKeyboard() });
+    await ctx.reply(`${head}\n\nТвой план на сегодня:\n\n${wordHtml(w.text)}${state}`, { parse_mode: 'HTML', reply_markup: entryKeyboard() });
     return;
   }
   const [h, m] = WORD_EVENING.split(':').map(Number);
