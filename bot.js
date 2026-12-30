@@ -1329,7 +1329,8 @@ const WORD_QUESTIONS = [
   'Как будешь заходить в позицию на LTF? (только заранее нарисовав, где будет цена)',
 ];
 const WORD_GAP = 5;                                     // после пятого пустая строка, как в его списке
-const WORD_QUESTION = 'Дай слово на сегодня:\n\n' + WORD_QUESTIONS.map((q, i) => `${i + 1}. ${q}${i + 1 === WORD_GAP ? '\n' : ''}`).join('\n') +
+// HTML: вопросы жирным, отправлять с parse_mode
+const WORD_QUESTION = 'Дай слово на сегодня:\n\n' + WORD_QUESTIONS.map((q, i) => `<b>${i + 1}. ${q}</b>${i + 1 === WORD_GAP ? '\n' : ''}`).join('\n') +
   '\n\nОтветь одним сообщением, каждый ответ с новой строки, по порядку. Номера не нужны. Пропускаешь вопрос: поставь «-».\n\nВ 22:00 спрошу, сдержал ли ты слово.';
 
 // Разбор плана. Обычно он пишет без номеров: одна строка — один ответ, по порядку вопросов
@@ -1427,7 +1428,7 @@ async function wordTick(now = new Date()) {
       let ready = minutes >= at(WORD_NO_DIGEST);
       if (digestSentOn() === minskDay(now)) ready = now - require('fs').statSync(DIGEST_SENT_FILE).mtimeMs >= WORD_PAUSE;
       if (!ready) return;
-      const m = await bot.telegram.sendMessage(chatId, `${WORD_TITLE}\n${levelLine()}\n\n${WORD_QUESTION}`, { reply_markup: entryKeyboard() });
+      const m = await bot.telegram.sendMessage(chatId, `${WORD_TITLE}\n${levelLine()}\n\n${WORD_QUESTION}`, { parse_mode: 'HTML', reply_markup: entryKeyboard() });
       saveWord(day, { asked: m.message_id, q: WORD_QUESTIONS });
     } else if (w.text && !w.evening && minutes >= at(WORD_EVENING)) {
       await bot.telegram.sendMessage(chatId, `🤝 Ты сдержал своё слово сегодня?\n\nТвой план:\n\n${wordHtml(w.text, w.q)}`, { parse_mode: 'HTML', reply_markup: wordKeyboard(day) });
@@ -1485,7 +1486,7 @@ async function showWord(ctx, now = new Date()) {
     await ctx.reply(`${head}\n\nНа сегодня плана нет.`, { reply_markup: entryKeyboard() });
     return;
   }
-  const sent = await ctx.reply(`${head}\n\nСегодня слово ещё не дано. ${WORD_QUESTION}`, { reply_markup: entryKeyboard() });
+  const sent = await ctx.reply(`${head}\n\nСегодня слово ещё не дано. ${WORD_QUESTION}`, { parse_mode: 'HTML', reply_markup: entryKeyboard() });
   saveWord(day, { asked: sent.message_id, q: WORD_QUESTIONS });
 }
 bot.command('slovo', async (ctx) => { await showWord(ctx); });
