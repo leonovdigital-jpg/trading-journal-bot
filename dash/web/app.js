@@ -7,7 +7,8 @@ const RULES = {
   'ЛД': { plan: 'личный депозит' }
 };
 const ORDER = ['FundingPips 2', 'CFT', 'TFW', 'ЛД'];
-const GRADES = ['A', 'A (-)', 'B', 'C', 'Слив'], NONE = 'не указано';
+// С 30.12.2026 класса нет: в этой колонке ответ на «Контекст?», старые классы остались
+const GRADES = ['По контексту', 'Против контекста', 'A', 'A (-)', 'B', 'C', 'Слив'], NONE = 'не указано';
 const PER = { w: 'Неделя', m: 'Месяц', q: '3 месяца', a: 'Всё время', c: 'Даты' };
 const MON = ['январь', 'февраль', 'март', 'апрель', 'май', 'июнь', 'июль', 'август', 'сентябрь', 'октябрь', 'ноябрь', 'декабрь'];
 const $ = i => document.getElementById(i);
@@ -106,7 +107,7 @@ function overview() {
   const tile = (n, v, sub, c = '') => `<div class="c"><span class="m">${n}</span><div class="v ${c}">${v}</div><span class="m">${sub}</span></div>`;
   return `<div class="k">${tile('Результат', usd(s.usd), rr(s.r) + ' в сумме', cl(s.usd))}${tile('Сделок', s.n, `${s.w} плюс · ${s.l} минус · ${s.z} б/у`)}${tile('Винрейт без б/у', s.wr === null ? '—' : s.wr + '%', `${s.w} из ${s.w + s.l}`)}${tile('Профит-фактор', s.pf === null ? '—' : s.pf.toFixed(2), 'прибыль / убыток')}${tile('Макс. откат', usd(e.dd), 'от пика, по дням')}</div>` +
     `<div class="two">${calendar(all)}<div class="c"><h2>Накопленный результат <span class="m">${PER[Q.p].toLowerCase()}</span></h2>${e.svg}</div></div>` +
-    `<div class="three">${split(x, t => t.pair, 'По активам')}${split(x, t => t.session, 'По сессиям')}${split(x, grade, 'По классу')}</div>`;
+    `<div class="three">${split(x, t => t.pair, 'По активам')}${split(x, t => t.session, 'По сессиям')}${split(x, grade, 'По контексту и классу')}</div>`;
 }
 function accounts() {
   const nb = n => (n < 0 ? '−' : '') + num(n) + '$', line = (a, b, c = '') => `<div class="ln"><span>${a}</span><b class="${c}">${b}</b></div>`;
@@ -171,12 +172,12 @@ function trades() {
   const opts = (k, name, list) => `<select data-sel="${k}" aria-label="${name}"><option value="">${name}: все</option>${list.map(v => `<option ${Q[k] === v ? 'selected' : ''}>${esc(v)}</option>`).join('')}</select>`;
   const uniq = f => [...new Set(base.map(i => f(i.t) || NONE))].sort(), res = i => !i.done.length ? 'открыта' : i.usd > 0 ? 'плюс' : i.usd < 0 ? 'минус' : 'б/у';
   const x = base.filter(i => (!Q.pair || (i.t.pair || NONE) === Q.pair) && (!Q.ses || (i.t.session || NONE) === Q.ses) && (!Q.gr || grade(i.t) === Q.gr) && (!Q.res || res(i) === Q.res)).reverse(), s = stat(x.filter(i => i.done.length));
-  const head = `<div class="fl">${Q.d ? `<button class="chip" data-set="day=">День ${dm(Q.d)} ✕</button>` : ''}${opts('pair', 'Актив', uniq(t => t.pair))}${opts('ses', 'Сессия', uniq(t => t.session))}${opts('gr', 'Класс', uniq(grade))}${opts('res', 'Итог', ['плюс', 'минус', 'б/у', 'открыта'])}<span class="m">закрытых ${s.n} · ${usd(s.usd)} · ${rr(s.r)}</span></div>`;
+  const head = `<div class="fl">${Q.d ? `<button class="chip" data-set="day=">День ${dm(Q.d)} ✕</button>` : ''}${opts('pair', 'Актив', uniq(t => t.pair))}${opts('ses', 'Сессия', uniq(t => t.session))}${opts('gr', 'Контекст / класс', uniq(grade))}${opts('res', 'Итог', ['плюс', 'минус', 'б/у', 'открыта'])}<span class="m">закрытых ${s.n} · ${usd(s.usd)} · ${rr(s.r)}</span></div>`;
   return head + (Q.d ? wordCard(Q.d) : '') + (x.slice(0, Q.n).map(i => {
     const t = i.t, sh = SHOTS.map(([k, n]) => [shotId(t.shots[k]), n]).filter(a => a[0]), id = sh.length && sh[0][0], url = a => 'https://www.tradingview.com/x/' + a + '/';
     const txt = (n, v) => v ? `<p class="tx"><b>${n}:</b> ${esc(v)}</p>` : '';
     return `<div class="c trd"><div>${id ? `<a href="${url(id)}" target="_blank" rel="noopener"><img loading="lazy" src="https://s3.tradingview.com/snapshots/${id[0].toLowerCase()}/${id}.png" alt="Скрин сделки ${esc(t.pair)} ${dm(t.openedAt)}"></a><div class="sh">${sh.map(a => `<a href="${url(a[0])}" target="_blank" rel="noopener">${a[1]}</a>`).join('')}</div>` : '<span class="m">скринов нет</span>'}</div>` +
-      `<div><b style="font-size:16px">${esc(t.pair)} ${t.plan ? esc(t.plan.side) : ''}</b> <span class="m">${dm(t.openedAt)}.${t.openedAt.slice(0, 4)} ${t.openedAt.slice(11, 16)}</span><div class="tags">${[t.session, grade(t) !== NONE && 'Класс ' + t.grade, t.entryClass, t.plan && t.plan.rr !== null && 'План ' + t.plan.rr + 'R'].filter(Boolean).map(z => `<span class="tg">${esc(z)}</span>`).join('')}</div>${txt('За', t.thoughts)}${txt('Против', t.against)}${txt('Вывод', t.notes)}</div>` +
+      `<div><b style="font-size:16px">${esc(t.pair)} ${t.plan ? esc(t.plan.side) : ''}</b> <span class="m">${dm(t.openedAt)}.${t.openedAt.slice(0, 4)} ${t.openedAt.slice(11, 16)}</span><div class="tags">${[t.session, grade(t) !== NONE && (t.grade.includes('контекст') ? t.grade : 'Класс ' + t.grade), t.entryClass, t.plan && t.plan.rr !== null && 'План ' + t.plan.rr + 'R'].filter(Boolean).map(z => `<span class="tg">${esc(z)}</span>`).join('')}</div>${txt('За', t.thoughts)}${txt('Против', t.against)}${txt('Вывод', t.notes)}</div>` +
       `<div>${i.done.length ? `<div class="v ${cl(i.usd)}" style="margin-top:0">${usd(i.usd)}</div><div class="m">${rr(i.r, 2)}</div>` : '<div class="v" style="margin-top:0">открыта</div>'}${(e => e && e.held !== null ? `<div class="ln"><span class="m">Если бы держал</span><b>${rr(e.held, 2)}</b></div>` : '')(exit(i))}${i.mine.map(a => `<div class="ln"><span class="m">${esc(a.prop)}</span><b class="${cl(a.usd)}">${a.usd === null ? 'открыта' : usd(a.usd)}</b></div>`).join('')}</div></div>`;
   }).join('') || '<div class="c">Сделок нет.</div>') + (x.length > Q.n ? `<button class="more" data-set="n=${Q.n + 20}">Показать ещё (${x.length - Q.n})</button>` : '');
 }

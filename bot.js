@@ -1829,13 +1829,13 @@ function sessionKeyboard() {
 const ENTRY_BUTTON = 'ВХОД';
 // С 20.11.2026 вход начинается с факторов за, потом против (просьба пользователя).
 // «За» пишется в колонку E (раньше «Мысли до»), «против» — в F, как и было.
-const FOR_QUESTION = '✅ Факторы за? ( 5 МИНУТ ТАЙМЕР)';
+const FOR_QUESTION = '✅ Факторы за?';
 // Чувства (11.12.2026, просьба пользователя): до входа — сразу после «Факторы против»
 // (порядок выбрал пользователь); после закрытия — за выводами.
 // Ответы — в колонки «Чувства до:» и «Чувства после:».
 const FEELINGS_BEFORE_QUESTION = '💭 Что я чувствую до входа в сделку?';
 const FEELINGS_AFTER_QUESTION = '💭 Что я чувствую после закрытия сделки?';
-const AGAINST_QUESTION = '🧨🧨 Факторы против?';
+const AGAINST_QUESTION = '🧨🧨 Факторы против? ( timer)';
 // US100 добавлен и в тот же день убран по просьбе пользователя (29.12.2026). Валюты, часы рынка и
 // символ CME_MINI:NQ1! оставлены: вернуть = дописать сюда.
 // USDCHF убран 24.12.2026 — пользователь им не торгует. Валюты и символ
@@ -1954,16 +1954,9 @@ async function startEntry(ctx) {
   await ctx.reply(PREFILL_QUESTION, { reply_markup: prefillKeyboard() });
 }
 
-// Класс позиции ставит бот, а не пользователь (20.11.2026). Правила — его собственные:
-// A — по контексту; A(-) — против основного контекста, подводящий. Для обоих: нет
-// закрепов/инверсий 1h/4h против (для CHF и по DXY), близко против нет неотработанной
-// FTA 1h/4h, стоп защищён. Не выполнено хоть что-то — «Слив». В журнал пишется
-// «A», «A (-)» или «Слив» — как и раньше, чтобы старые и новые сделки считались вместе.
+// Класс позиции (A / A(-) / Слив) и чек-лист убраны 30.12.2026 по просьбе пользователя. Ответ на
+// «Контекст?» пишется в ту же колонку журнала, где раньше был класс; старые классы остаются.
 const CONTEXT_QUESTION = 'Контекст?';
-const CHECKLIST_TEXT = 'Проверь:\n' +
-  '• нет закрепов/инверсий 1h/4h против (для CHF — и по DXY)\n' +
-  '• близко против нет неотработанной FTA 1h/4h\n' +
-  '• стоп защищён (M5-манипуляция в имбе / снятый часовой фрактал)';
 
 function contextKeyboard() {
   return { inline_keyboard: [[
@@ -1972,26 +1965,10 @@ function contextKeyboard() {
   ]] };
 }
 
-function checklistKeyboard() {
-  return { inline_keyboard: [[
-    { text: '✅ Всё так', callback_data: 'chk_ok' },
-    { text: '❌ Что-то нет', callback_data: 'chk_no' }
-  ]] };
-}
-
-function slivKeyboard() {
-  return { inline_keyboard: [
-    [{ text: 'Не вхожу', callback_data: 'sliv_cancel' }],
-    [{ text: 'Всё равно вхожу (запишу как Слив)', callback_data: 'sliv_go' }]
-  ] };
-}
-
 // Модель входа: в таблицу идёт ровно текст кнопки, «Своё» — что напишет сам.
 // Колонка в журнале «Модель входа» (до 20.11.2026 — «Класс входа» с другими кнопками).
 const ENTRY_CLASSES = ['5m инверсия/бос', '5m инверсия/бос + test 1m confirm', '5m + test 5m', '5m_2 conf', 'M1'];   // новые — только в конец: кнопки помнят номер
 const ENTRY_CLASS_QUESTION = 'Модель входа:';
-// Для A(-) нужен полноценный тест — модель без теста делает вход «Сливом».
-const NO_TEST_MODELS = ['5m инверсия/бос'];
 
 function entryClassKeyboard() {
   return {
@@ -2002,19 +1979,8 @@ function entryClassKeyboard() {
   };
 }
 
-async function askSliv(ctx, state, why, after) {
-  state.slivAfter = after;
-  state.step = 'waiting_sliv';
-  userStates.set(ctx.chat.id, state);
-  await ctx.reply(`🚫 Слив — ${why}. По твоим правилам не входим.`, { reply_markup: slivKeyboard() });
-}
-
 async function setEntryClass(ctx, state, value) {
   state.entryClass = value;
-  if (state.grade === 'A (-)' && NO_TEST_MODELS.includes(value)) {
-    await askSliv(ctx, state, 'для A(-) нужен полноценный тест M5, а в этой модели его нет', 'asset');
-    return;
-  }
   state.step = 'waiting_asset';
   userStates.set(ctx.chat.id, state);
   await ctx.reply('Какой актив?', { reply_markup: assetKeyboard() });
@@ -2086,7 +2052,7 @@ async function saveNewTrade(ctx, state) {
   const sessionLine = session ? `\nСессия: ${session}` : '\n⚠️ Время вне твоих сессий — укажи вручную';
 
   await ctx.reply(
-    `✅ ${state.asset} · класс ${state.grade}${state.entryClass ? ' · модель ' + state.entryClass : ''} · ${riskSummary(state)}${sessionLine}${shots}\n\n` +
+    `✅ ${state.asset} · ${(state.grade || '').toLowerCase()}${state.entryClass ? ' · модель ' + state.entryClass : ''} · ${riskSummary(state)}${sessionLine}${shots}\n\n` +
     'Записал.\n<b>Ты дал цену слова, у тебя есть 5 минут…</b>\n\n/closetrade для закрытия',
     {
       parse_mode: 'HTML',
@@ -2197,7 +2163,7 @@ async function finishClose(ctx, state) {
 bot.start((ctx) => {
   userStates.delete(ctx.chat.id);
   ctx.reply('👋 Нажми ВХОД, когда собрался входить.\n\n' +
-    'Сначала аргументы против, потом класс позиции, актив, аккаунты и риск.\n' +
+    'Сначала факторы за и против, чувства и контекст, потом модель входа, актив, аккаунты и риск.\n' +
     'Скрины 5m, 1h, 4h, 1d сниму сам с твоего графика.\n\n' +
     'Передумал — просто не отвечай. Нажмёшь ВХОД снова — начнём с чистого листа.\n\n' +
     '/closetrade — закрыть сделку\n/stats — балансы и текущий месяц по пропам\n' +
@@ -2634,7 +2600,7 @@ bot.on('text', async (ctx) => {
       state.closeIdx++;
       await askUsdForNext(ctx, state);
 
-    } else if (['waiting_asset', 'waiting_accounts', 'waiting_risk', 'waiting_grade', 'waiting_context', 'waiting_checklist', 'waiting_sliv', 'closing_select_trade'].includes(state.step)) {
+    } else if (['waiting_asset', 'waiting_accounts', 'waiting_risk', 'waiting_grade', 'waiting_context', 'closing_select_trade'].includes(state.step)) {
       await ctx.reply('Нажми кнопку выше 👆 или /reset чтобы начать заново.');
 
     } else {
@@ -2809,49 +2775,11 @@ bot.on('callback_query', async (ctx) => {
         await ack('Этот шаг уже пройден');
         return;
       }
-      state.contextWith = data === 'ctx_with';
-      state.step = 'waiting_checklist';
-      userStates.set(chatId, state);
-      await ctx.editMessageReplyMarkup({ inline_keyboard: [] }).catch(() => {});
-      await ctx.reply(CHECKLIST_TEXT, { reply_markup: checklistKeyboard() });
-
-    } else if (data === 'chk_ok' || data === 'chk_no') {
-      if (state.step !== 'waiting_checklist') {
-        await ack('Этот шаг уже пройден');
-        return;
-      }
-      await ctx.editMessageReplyMarkup({ inline_keyboard: [] }).catch(() => {});
-      if (data === 'chk_no') {
-        await askSliv(ctx, state, 'чек-лист не выполнен', 'model');
-        return;
-      }
-      state.grade = state.contextWith ? 'A' : 'A (-)';
+      state.grade = data === 'ctx_with' ? 'По контексту' : 'Против контекста';
       state.step = 'waiting_entry_class';
       userStates.set(chatId, state);
-      await ctx.reply(state.contextWith ? '🟢 Класс A — полный риск' : '🟡 Класс A(-) — входи на 0,5 риска');
-      await ctx.reply(ENTRY_CLASS_QUESTION, { reply_markup: entryClassKeyboard() });
-
-    } else if (data === 'sliv_cancel' || data === 'sliv_go') {
-      if (state.step !== 'waiting_sliv') {
-        await ack('Этот шаг уже пройден');
-        return;
-      }
       await ctx.editMessageReplyMarkup({ inline_keyboard: [] }).catch(() => {});
-      if (data === 'sliv_cancel') {
-        userStates.set(chatId, { step: 'idle' });
-        await ctx.reply('👍 Вход отменён. Ничего не записал.', { reply_markup: entryKeyboard() });
-        return;
-      }
-      state.grade = 'Слив';
-      if (state.slivAfter === 'model') {
-        state.step = 'waiting_entry_class';
-        userStates.set(chatId, state);
-        await ctx.reply(ENTRY_CLASS_QUESTION, { reply_markup: entryClassKeyboard() });
-      } else {
-        state.step = 'waiting_asset';
-        userStates.set(chatId, state);
-        await ctx.reply('Какой актив?', { reply_markup: assetKeyboard() });
-      }
+      await ctx.reply(ENTRY_CLASS_QUESTION, { reply_markup: entryClassKeyboard() });
 
     } else if (data.startsWith('eclass_')) {
       if (state.step !== 'waiting_entry_class') {
