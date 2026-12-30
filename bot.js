@@ -1317,24 +1317,26 @@ const WORD_FILE = process.env.WORD_FILE || `${__dirname}/words.json`;
 const WORD_FROM = '09:00', WORD_LAST = '13:00', WORD_PAUSE = 2 * 60 * 1000;   // пауза после сводки
 const WORD_NO_DIGEST = '09:20';                        // сводка не ушла — план всё равно спрашиваем
 const WORD_EVENING = '22:00';
-// Вопросы — его (29–30.12.2026). Номер вопроса = номер в ответе, поэтому новые добавлять в конец
+// Вопросы — его, список от 30.12.2026. Ответы привязаны к номерам, поэтому вопросы сохраняются вместе
+// с днём (поле q): список можно менять и переставлять, прошлые ответы не съедут.
 const WORD_QUESTIONS = [
-  'Какие активы планируешь торговать?',
-  'Где и в каких ситуациях будешь использовать таймер 3 минуты? (подсказка: HTF и LTF)',
-  'Будешь ли рассматривать реверсные позиции?',
-  'Сколько максимум входов сделаешь?',
-  'Будешь ли рассматривать перезаход после стопа от зоны 4 часов, но по контексту?',
+  'Какие активы сегодня в работе?',
+  'Реверс торгуем сегодня?',
+  'Максимум входов?',
+  'Отметил на 4-часовой зоне, по какой модели будешь входить и на каком ТФ?',
+  'Перезаход после стопа, если да в какой ситуации и с каким confirm?',
+  'Когда будешь использовать таймер 3 min?',
   'Как будешь заходить в позицию на LTF? (только заранее нарисовав, где будет цена)',
-  'Предварительно отметил на 4-часовой зоне, по какой модели будешь входить и на каком таймфрейме?',
 ];
-const WORD_QUESTION = 'Дай слово на сегодня:\n\n' + WORD_QUESTIONS.map((q, i) => `${i + 1}. ${q}`).join('\n') +
+const WORD_GAP = 5;                                     // после пятого пустая строка, как в его списке
+const WORD_QUESTION = 'Дай слово на сегодня:\n\n' + WORD_QUESTIONS.map((q, i) => `${i + 1}. ${q}${i + 1 === WORD_GAP ? '\n' : ''}`).join('\n') +
   '\n\nОтветь одним сообщением, каждый ответ с новой строки и с номером:\n1) …\n2) …\n\nВ 22:00 спрошу, сдержал ли ты слово.';
 
 // Разбор плана по номерам: «1) …», «2. …», «3: …», «4 - …» в начале строки. Номеров со знаком нет —
 // пробуем «1 …», «2 …» строго по порядку, затем «1) … 2) …» в одну строку. Дописанное позже
 // («[14:05] 5) …») попадает к своему вопросу. Что не разложилось, уходит в rest: ничего не теряем.
-function splitWord(text) {
-  const n = WORD_QUESTIONS.length, answers = WORD_QUESTIONS.map(() => []), rest = [];
+function splitWord(text, questions = WORD_QUESTIONS) {
+  const n = questions.length, answers = questions.map(() => []), rest = [];
   text.split(/\n(?=\[\d\d:\d\d\] )/).forEach((part, k) => {
     const stamp = k ? (part.match(/^\[\d\d:\d\d\] /) || [''])[0] : '';
     const body = part.slice(stamp.length);
@@ -1362,12 +1364,12 @@ function splitWord(text) {
   return { answers: answers.map(tidy), rest: tidy(rest) };
 }
 // План для показа (HTML): вопрос жирным, под ним ответ. Режем до разметки, чтобы не порвать теги.
-function wordHtml(text) {
+function wordHtml(text, questions = WORD_QUESTIONS) {
   const esc = t => t.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
   const cut = text.length > 3000 ? text.slice(0, 3000) + '…' : text;
-  const { answers, rest } = splitWord(cut);
+  const { answers, rest } = splitWord(cut, questions);
   if (!answers.some(Boolean)) return esc(cut);         // отвечал без номеров
-  return WORD_QUESTIONS.map((q, i) => `<b>${i + 1}. ${esc(q)}</b>\n${esc(answers[i]) || '— нет ответа'}`).join('\n\n') +
+  return questions.map((q, i) => `<b>${i + 1}. ${esc(q)}</b>\n${esc(answers[i]) || '— нет ответа'}`).join('\n\n') +
     (rest ? `\n\n<b>Без номера</b>\n${esc(rest)}` : '');
 }
 const WORD_TITLE = '🤝 Цена слова этого дня';
@@ -1427,9 +1429,9 @@ async function wordTick(now = new Date()) {
       if (digestSentOn() === minskDay(now)) ready = now - require('fs').statSync(DIGEST_SENT_FILE).mtimeMs >= WORD_PAUSE;
       if (!ready) return;
       const m = await bot.telegram.sendMessage(chatId, `${WORD_TITLE}\n${levelLine()}\n\n${WORD_QUESTION}`, { reply_markup: entryKeyboard() });
-      saveWord(day, { asked: m.message_id });
+      saveWord(day, { asked: m.message_id, q: WORD_QUESTIONS });
     } else if (w.text && !w.evening && minutes >= at(WORD_EVENING)) {
-      await bot.telegram.sendMessage(chatId, `🤝 Ты сдержал своё слово сегодня?\n\nТвой план:\n\n${wordHtml(w.text)}`, { parse_mode: 'HTML', reply_markup: wordKeyboard(day) });
+      await bot.telegram.sendMessage(chatId, `🤝 Ты сдержал своё слово сегодня?\n\nТвой план:\n\n${wordHtml(w.text, w.q)}`, { parse_mode: 'HTML', reply_markup: wordKeyboard(day) });
       saveWord(day, { evening: true });
     }
   } finally { wordBusy = false; }
@@ -1473,7 +1475,7 @@ async function showWord(ctx, now = new Date()) {
   const day = wordDay(now), w = loadWords()[day] || {}, head = `${WORD_TITLE}\n${levelLine()}`;
   if (w.text) {
     const state = w.kept === 'да' ? '\n\n✅ Слово сдержал.' : w.kept === 'нет' ? '\n\n❌ Слово не сдержал.' : '';
-    await ctx.reply(`${head}\n\nТвой план на сегодня:\n\n${wordHtml(w.text)}${state}`, { parse_mode: 'HTML', reply_markup: entryKeyboard() });
+    await ctx.reply(`${head}\n\nТвой план на сегодня:\n\n${wordHtml(w.text, w.q)}${state}`, { parse_mode: 'HTML', reply_markup: entryKeyboard() });
     return;
   }
   const [h, m] = WORD_EVENING.split(':').map(Number);
@@ -1482,7 +1484,7 @@ async function showWord(ctx, now = new Date()) {
     return;
   }
   const sent = await ctx.reply(`${head}\n\nСегодня слово ещё не дано. ${WORD_QUESTION}`, { reply_markup: entryKeyboard() });
-  saveWord(day, { asked: sent.message_id });
+  saveWord(day, { asked: sent.message_id, q: WORD_QUESTIONS });
 }
 bot.command('slovo', async (ctx) => { await showWord(ctx); });
 
