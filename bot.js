@@ -1330,37 +1330,37 @@ const WORD_QUESTIONS = [
 ];
 const WORD_GAP = 5;                                     // после пятого пустая строка, как в его списке
 const WORD_QUESTION = 'Дай слово на сегодня:\n\n' + WORD_QUESTIONS.map((q, i) => `${i + 1}. ${q}${i + 1 === WORD_GAP ? '\n' : ''}`).join('\n') +
-  '\n\nОтветь одним сообщением, каждый ответ с новой строки и с номером:\n1) …\n2) …\n\nВ 22:00 спрошу, сдержал ли ты слово.';
+  '\n\nОтветь одним сообщением, каждый ответ с новой строки, по порядку. Номера не нужны. Пропускаешь вопрос: поставь «-».\n\nВ 22:00 спрошу, сдержал ли ты слово.';
 
-// Разбор плана по номерам: «1) …», «2. …», «3: …», «4 - …» в начале строки. Номеров со знаком нет —
-// пробуем «1 …», «2 …» строго по порядку, затем «1) … 2) …» в одну строку. Дописанное позже
-// («[14:05] 5) …») попадает к своему вопросу. Что не разложилось, уходит в rest: ничего не теряем.
+// Разбор плана. Обычно он пишет без номеров: одна строка — один ответ, по порядку вопросов
+// (30.12.2026). Номера «1) …», «2. …» тоже понимаем, тогда строка без номера продолжает ответ выше.
+// Дописанное позже («[14:05] …») без номера идёт к следующему вопросу без ответа. Лишнее — в rest.
 function splitWord(text, questions = WORD_QUESTIONS) {
   const n = questions.length, answers = questions.map(() => []), rest = [];
+  const strict = l => { const m = l.match(/^\s*(\d)\s*(?:\)|[.:](?!\d)|[-–—](?=\s))\s*(.*)$/); return m && +m[1] >= 1 && +m[1] <= n ? [+m[1], m[2]] : null; };
   text.split(/\n(?=\[\d\d:\d\d\] )/).forEach((part, k) => {
     const stamp = k ? (part.match(/^\[\d\d:\d\d\] /) || [''])[0] : '';
-    const body = part.slice(stamp.length);
-    const strict = l => { const m = l.match(/^\s*(\d)\s*(?:\)|[.:](?!\d)|[-–—](?=\s))\s*(.*)$/); return m && +m[1] >= 1 && +m[1] <= n ? [+m[1], m[2]] : null; };
-    let lines = body.split('\n'), pick = strict;
+    const full = l => l.trim();
+    let lines = part.slice(stamp.length).split('\n').filter(full), pick = strict;
+    let numbered = lines.length > 0 && (Boolean(strict(lines[0])) || lines.filter(strict).length > 1);
     if (lines.filter(strict).length < 2) {
-      let next = 1;
-      const inline = body.replace(/(^|\s)(\d)\)\s*/g, (m, a, d) => +d === next && next <= n ? (next++, `\n${d}) `) : m);
-      if (next > 2) lines = inline.split('\n');
-      else if (!k && !lines.some(strict)) {
-        let want = 1;
-        const loose = l => { const m = l.match(/^\s*(\d)\s+(.*)$/); return m && +m[1] === want && want <= n ? [want++, m[2]] : null; };
-        if (lines.filter(loose).length > 1) { want = 1; pick = loose; }
-      }
+      let next = 1;                                     // «1) … 2) …» в одну строку
+      const inline = lines.join('\n').replace(/(^|\s)(\d)\)\s*/g, (m, a, d) => +d === next && next <= n ? (next++, `\n${d}) `) : m);
+      if (next > 2) { lines = inline.split('\n').filter(full); numbered = true; }
     }
-    let cur = null, first = true;
+    if (!numbered && lines.length > 1 && lines.every((l, i) => new RegExp(`^\\s*${i + 1}\\s+\\S`).test(l))) {
+      numbered = true;                                  // «1 золото», «2 нет»: номера у всех строк подряд
+      pick = l => { const m = l.match(/^\s*(\d+)\s+(.*)$/); return +m[1] <= n ? [+m[1], m[2]] : null; };
+    }
+    let cur = null, at = answers.reduce((last, a, i) => a.length ? i + 1 : last, 0), first = true;
     for (const l of lines) {
-      const hit = pick(l);
-      if (hit) { cur = answers[hit[0] - 1]; cur.push(stamp + hit[1]); }
-      else if (cur) cur.push(l);
-      else if (l.trim()) { rest.push((first ? stamp : '') + l); first = false; }
+      const hit = numbered ? pick(l) : at < n ? [++at, l] : null;
+      if (hit) { cur = answers[hit[0] - 1]; cur.push(stamp + hit[1].trim()); }
+      else if (numbered && cur) cur.push(l);
+      else { rest.push((first ? stamp : '') + l); first = false; }
     }
   });
-  const tidy = a => a.join('\n').replace(/\n{2,}/g, '\n').trim();
+  const tidy = a => a.join('\n').trim();
   return { answers: answers.map(tidy), rest: tidy(rest) };
 }
 // План для показа (HTML): вопрос жирным, под ним ответ. Режем до разметки, чтобы не порвать теги.
@@ -1368,9 +1368,8 @@ function wordHtml(text, questions = WORD_QUESTIONS) {
   const esc = t => t.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
   const cut = text.length > 3000 ? text.slice(0, 3000) + '…' : text;
   const { answers, rest } = splitWord(cut, questions);
-  if (!answers.some(Boolean)) return esc(cut);         // отвечал без номеров
   return questions.map((q, i) => `<b>${i + 1}. ${esc(q)}</b>\n${esc(answers[i]) || '— нет ответа'}`).join('\n\n') +
-    (rest ? `\n\n<b>Без номера</b>\n${esc(rest)}` : '');
+    (rest ? `\n\n<b>Дополнительно</b>\n${esc(rest)}` : '');
 }
 const WORD_TITLE = '🤝 Цена слова этого дня';
 const wordDay = d => new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/Minsk' }).format(d);   // 2026-12-29
@@ -1448,7 +1447,10 @@ async function takeWord(ctx, text, idle, now = new Date()) {
   if (w.kept) { await ctx.reply('День уже закрыт, план не меняю.'); return true; }
   const more = Boolean(w.text);
   saveWord(day, { text: more ? `${w.text}\n[${minskTime(now)}] ${text.trim()}` : text.trim(), at: w.at || wordStamp(now), dirty: Date.now() });
-  const m = await ctx.reply(more ? '✅ Дописал в план.' : '✅ Слово дано. В 22:00 спрошу, сдержал ли.\n\nНужно дописать: ответь на это сообщение, с номером вопроса.',
+  // Ответы раскладываются по порядку строк: сразу видно, если какая-то строка потерялась
+  const saved = loadWords()[day], empty = splitWord(saved.text, saved.q).answers.map((a, i) => a ? 0 : i + 1).filter(Boolean);
+  const m = await ctx.reply((more ? '✅ Дописал в план.' : '✅ Слово дано. В 22:00 спрошу, сдержал ли.') +
+    (empty.length ? `\n\nБез ответа: ${empty.join(', ')}.` : '') + '\n\nНужно дописать: ответь на это сообщение.',
     { reply_markup: entryKeyboard() });
   saveWord(day, { saved: m.message_id });
   wordSyncSoon();
