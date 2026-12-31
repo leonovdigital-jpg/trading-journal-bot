@@ -1311,12 +1311,13 @@ async function checkExits(now = new Date()) {
 }
 
 // «Цена слова этого дня» (просьба пользователя 29.12.2026): по будням после утренней сводки бот
-// спрашивает план на день, в 22:00 — сдержал ли слово. Записи лежат на диске и уходят на лист
+// спрашивает план на день; сдержал ли слово, видно по ответам «Зашёл по ТС?» (31.12.2026, раньше
+// спрашивал в 22:00). Записи лежат на диске и уходят на лист
 // «Слово дня»; не ушло — повторяем, чтобы сбой таблицы не съел запись. Диалог сделки это не трогает.
 const WORD_FILE = process.env.WORD_FILE || `${__dirname}/words.json`;
 const WORD_FROM = '09:00', WORD_LAST = '13:00', WORD_PAUSE = 2 * 60 * 1000;   // пауза после сводки
 const WORD_NO_DIGEST = '09:20';                        // сводка не ушла — план всё равно спрашиваем
-const WORD_EVENING = '22:00';
+const WORD_CLOSE = '22:00';                            // позже плана на сегодня уже не спрашиваем
 // Вопросы — его, список от 30.12.2026. Ответы привязаны к номерам, поэтому вопросы сохраняются вместе
 // с днём (поле q): список можно менять и переставлять, прошлые ответы не съедут.
 const WORD_QUESTIONS = [
@@ -1331,7 +1332,7 @@ const WORD_QUESTIONS = [
 const WORD_GAP = 5;                                     // после пятого пустая строка, как в его списке
 // HTML: вопросы жирным, отправлять с parse_mode
 const WORD_QUESTION = 'Дай слово на сегодня:\n\n' + WORD_QUESTIONS.map((q, i) => `<b>${i + 1}. ${q}</b>${i + 1 === WORD_GAP ? '\n' : ''}`).join('\n') +
-  '\n\nОтветь одним сообщением, каждый ответ с новой строки, по порядку. Номера не нужны. Пропускаешь вопрос: поставь «-».\n\nВ 22:00 спрошу, сдержал ли ты слово.\n\n' +
+  '\n\nОтветь одним сообщением, каждый ответ с новой строки, по порядку. Номера не нужны. Пропускаешь вопрос: поставь «-».\n\nСделка не по ТС сбрасывает уровень на 0.\n\n' +
   '<b>ВАЖНО: Перечитай Последствия нарушения моего ТС</b>';
 
 // Разбор плана. Обычно он пишет без номеров: одна строка — один ответ, по порядку вопросов
@@ -1411,9 +1412,23 @@ function wordSyncSoon() {
   syncWords().catch(e => console.error('Слово дня, таблица:', e.message));
 }
 
-function wordKeyboard(day, kept) {
-  const b = (v, t) => ({ text: kept === v ? `${t} (выбрано)` : t, callback_data: `word_${v === 'да' ? 'y' : 'n'}_${day}` });
-  return { inline_keyboard: [[b('да', '✅ Да'), b('нет', '❌ Нет')]] };
+// Слово дня по сделкам этого дня (день входа): есть хоть одна не по ТС — нарушил; все по ТС и утром был
+// план — сдержал. Без сделок день ничего не меняет. Ответ, данный вечером по-старому, остаётся (said).
+function judgeWord(day) {
+  const w = loadWords()[day] || {}, said = w.ts ? w.said || '' : w.kept || '';
+  const all = [said, ...Object.values(w.ts || {})];
+  const kept = all.includes('нет') ? 'нет' : all.includes('да') && w.text ? 'да' : '';
+  if (kept === (w.kept || '')) return;
+  saveWord(day, { kept, keptAt: kept ? wordStamp(new Date()) : '', dirty: Date.now() });
+  wordSyncSoon();
+}
+// opened — время входа «20261231160808»: ключ сделки, поэтому повторный ответ заменяет прежний
+function wordByTrade(opened, value) {
+  const day = opened.replace(/^(\d{4})(\d\d)(\d\d).*$/, '$1-$2-$3'), w = loadWords()[day] || {};
+  const before = wordLevel(loadWords());
+  saveWord(day, { said: w.ts ? w.said || '' : w.kept || '', ts: Object.assign({}, w.ts, { [opened]: value }) });
+  judgeWord(day);
+  return [before, wordLevel(loadWords())];
 }
 
 async function wordTick(now = new Date()) {
@@ -1431,9 +1446,6 @@ async function wordTick(now = new Date()) {
       if (!ready) return;
       const m = await bot.telegram.sendMessage(chatId, `${WORD_TITLE}\n${levelLine()}\n\n${WORD_QUESTION}`, { parse_mode: 'HTML', reply_markup: entryKeyboard() });
       saveWord(day, { asked: m.message_id, q: WORD_QUESTIONS });
-    } else if (w.text && !w.evening && minutes >= at(WORD_EVENING)) {
-      await bot.telegram.sendMessage(chatId, `🤝 Ты сдержал своё слово сегодня?\n\nТвой план:\n\n${wordHtml(w.text, w.q)}`, { parse_mode: 'HTML', reply_markup: wordKeyboard(day) });
-      saveWord(day, { evening: true });
     }
   } finally { wordBusy = false; }
 }
@@ -1446,43 +1458,30 @@ async function takeWord(ctx, text, idle, now = new Date()) {
   if (!w || !w.asked) return false;
   const replied = ctx.message.reply_to_message && [w.asked, w.saved].includes(ctx.message.reply_to_message.message_id);
   if (!replied && (w.text || !idle)) return false;
-  if (w.kept) { await ctx.reply('День уже закрыт, план не меняю.'); return true; }
   const more = Boolean(w.text);
   saveWord(day, { text: more ? `${w.text}\n[${minskTime(now)}] ${text.trim()}` : text.trim(), at: w.at || wordStamp(now), dirty: Date.now() });
   // Ответы раскладываются по порядку строк: сразу видно, если какая-то строка потерялась
   const saved = loadWords()[day], empty = splitWord(saved.text, saved.q).answers.map((a, i) => a ? 0 : i + 1).filter(Boolean);
-  const m = await ctx.reply((more ? '✅ Дописал в план.' : '✅ Слово дано. В 22:00 спрошу, сдержал ли.') +
+  const m = await ctx.reply((more ? '✅ Дописал в план.' : '✅ Слово дано. Сделка не по ТС сбросит уровень на 0.') +
     (empty.length ? `\n\nБез ответа: ${empty.join(', ')}.` : '') + '\n\nНужно дописать: ответь на это сообщение.',
     { reply_markup: entryKeyboard() });
   saveWord(day, { saved: m.message_id });
+  judgeWord(day);
   wordSyncSoon();
   return true;
 }
 
-bot.action(/^word_([yn])_(\d{4}-\d\d-\d\d)$/, async (ctx) => {
-  await ctx.answerCbQuery().catch(() => {});
-  if (ctx.chat.id !== adminChatId()) return;
-  const day = ctx.match[2], kept = ctx.match[1] === 'y' ? 'да' : 'нет', w = loadWords()[day];
-  if (!w || !w.text || w.kept === kept) return;
-  const before = wordLevel(loadWords());
-  saveWord(day, { kept, keptAt: wordStamp(new Date()), dirty: Date.now() });
-  const after = wordLevel(loadWords());
-  await ctx.editMessageReplyMarkup(wordKeyboard(day, kept)).catch(() => {});
-  await ctx.reply((kept === 'да' ? '✅ Слово сдержал.' : '❌ Слово не сдержал.') + `\n🎮 Уровень: ${before} → ${after}`);
-  wordSyncSoon();
-});
-
 // Кнопка «Цена слова»: уровень и план на сегодня, чтобы сверяться в течение дня. Плана ещё нет —
-// его можно дать отсюда же, пока не наступил вечерний вопрос.
+// его можно дать отсюда же, до 22:00.
 async function showWord(ctx, now = new Date()) {
   if (ctx.chat.id !== adminChatId()) return;
   const day = wordDay(now), w = loadWords()[day] || {}, head = `${WORD_TITLE}\n${levelLine()}`;
   if (w.text) {
-    const state = w.kept === 'да' ? '\n\n✅ Слово сдержал.' : w.kept === 'нет' ? '\n\n❌ Слово не сдержал.' : '';
+    const state = w.kept === 'да' ? '\n\n✅ Пока все сделки по ТС, слово держишь.' : w.kept === 'нет' ? '\n\n❌ Была сделка не по ТС, слово не сдержал.' : '';
     await ctx.reply(`${head}\n\nТвой план на сегодня:\n\n${wordHtml(w.text, w.q)}${state}`, { parse_mode: 'HTML', reply_markup: entryKeyboard() });
     return;
   }
-  const [h, m] = WORD_EVENING.split(':').map(Number);
+  const [h, m] = WORD_CLOSE.split(':').map(Number);
   if (isWeekendInMinsk(now) || minutesIn(now, 'Europe/Minsk').minutes >= h * 60 + m) {
     await ctx.reply(`${head}\n\nНа сегодня плана нет.`, { reply_markup: entryKeyboard() });
     return;
@@ -2117,6 +2116,8 @@ bot.action(/^ts_([yn])_((\d+)_(\d{14}))$/, async (ctx) => {
     const res = await sheetsPost({ action: 'setByTs', row: Number(ctx.match[3]), opened: ctx.match[4], value });
     if (!res.success) throw new Error(res.message || 'таблица не ответила');
     await ctx.editMessageReplyMarkup(tsKeyboard(ctx.match[2], value)).catch(() => {});
+    const [before, after] = wordByTrade(ctx.match[4], value);
+    if (before !== after) await ctx.reply(`${value === 'да' ? '✅ По ТС.' : '❌ Не по ТС.'}\n🎮 Уровень: ${before} → ${after}`);
   } catch (e) {
     console.error('По ТС:', e.message);
     await ctx.reply('❌ Ответ не записался. Нажми кнопку ещё раз.');

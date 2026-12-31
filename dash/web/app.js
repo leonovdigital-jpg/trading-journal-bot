@@ -64,14 +64,14 @@ function curve(x) {
     `<text x="564" y="${Y(last[1]) + 4}" font-size="13" font-weight="600" fill="#10141F">${usd(last[1])}</text><text x="66" y="388" font-size="11" fill="#5B6272">${dm(pt[1][0])}</text><text x="556" y="388" text-anchor="end" font-size="11" fill="#5B6272">${dm(last[0])}</text>` +
     pt.map((p, i) => i ? `<rect x="${X(i) - step / 2}" y="0" width="${step}" height="370" fill="transparent" data-tip="${dm(p[0])}: за день ${usd(by[p[0]])}, всего ${usd(p[1])}"/>` : '').join('') + '</svg>' };
 }
-// Слово дня: план с утра и ответ в 22:00, сдержал ли. Пишет бот, в общей копии кабинета этого нет.
-const word = d => (D.words || []).find(w => w.day === d && w.text);
+// Слово дня: план с утра; сдержал ли, решают ответы «Зашёл по ТС?» по сделкам этого дня. Пишет бот, в общей копии кабинета этого нет.
+const word = d => (D.words || []).find(w => w.day === d && (w.text || w.kept));
 // Уровень: сдержал +1, нарушил — сразу 0. Та же функция есть в bot.js, менять вместе.
 const level = () => [...(D.words || [])].sort((a, b) => a.day < b.day ? -1 : 1).reduce((n, w) => w.kept === 'да' ? n + 1 : w.kept === 'нет' ? 0 : n, 0);
-const WORD = { 'да': ['✓', 'g', 'слово сдержал'], 'нет': ['✕', 'r', 'слово не сдержал'], '': ['?', 'm', 'ответа ещё нет'] };
+const WORD = { 'да': ['✓', 'g', 'слово сдержал'], 'нет': ['✕', 'r', 'слово не сдержал'], '': ['?', 'm', 'сделок с ответом ещё нет'] };
 const wordOf = w => WORD[w.kept] || WORD[''];
 const mark = w => w ? `<em class="wm ${wordOf(w)[1]}" title="${wordOf(w)[2]}">${wordOf(w)[0]}</em>` : '';
-const wordCard = d => (w => w ? `<div class="c"><h2>Слово дня <span class="${wordOf(w)[1]}">${wordOf(w)[0]} ${wordOf(w)[2]}</span></h2><p class="tx">${esc(w.text)}</p></div>` : '')(word(d));
+const wordCard = d => (w => w ? `<div class="c"><h2>Слово дня <span class="${wordOf(w)[1]}">${wordOf(w)[0]} ${wordOf(w)[2]}</span></h2><p class="tx">${esc(w.text || 'Плана в этот день не было.')}</p></div>` : '')(word(d));
 function calendar(all) {
   const months = [...new Set(all.map(i => i.day.slice(0, 7)).concat(now().slice(0, 7)))].sort();
   if (!months.includes(Q.cal)) { const [, t] = range(); Q.cal = months.filter(m => m <= t.slice(0, 7)).pop() || months[0]; }
