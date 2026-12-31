@@ -1066,7 +1066,7 @@ async function remindNews(now = new Date()) {
 // Закрытие рынка в праздники и короткие дни (просьба пользователя 24.12.2026: остался в UK100
 // на четыре дня). В утреннем сообщении — за несколько дней, отдельно — за два часа до закрытия,
 // пока из сделки ещё можно выйти. Сами часы — в market-hours.js.
-const { closures } = require('./market-hours');
+const { closures, zoned } = require('./market-hours');
 const UK_HOLIDAYS_FILE = process.env.UK_HOLIDAYS_FILE || `${__dirname}/uk-holidays.json`;
 const MARKET_SENT_FILE = process.env.MARKET_SENT_FILE || `${__dirname}/market-reminded.json`;
 const MARKET_AHEAD_DAYS = 4;                           // в четверг видно и понедельник
@@ -1432,6 +1432,16 @@ function wordByTrade(opened, value) {
   return [before, wordLevel(loadWords())];
 }
 
+// Праздник: до 22:00 не торгуется ни один его актив, спрашивать план не о чем (просьба пользователя
+// 31.12.2026). Возвращает ближайшее открытие или null. Не смогли проверить — считаем день рабочим.
+async function marketsShut(now) {
+  const { list, failed } = await marketClosures(now);
+  if (failed.length) return null;
+  const until = zoned(wordDay(now), WORD_CLOSE, 'Europe/Minsk');
+  const shut = ASSETS.map(a => list.find(c => c.asset === a && c.closeAt <= now && c.reopenAt >= until));
+  return shut.length && shut.every(Boolean) ? new Date(Math.min(...shut.map(c => c.reopenAt.getTime()))) : null;
+}
+
 async function wordTick(now = new Date()) {
   const chatId = adminChatId();
   if (wordBusy || !chatId) return;
@@ -1444,7 +1454,7 @@ async function wordTick(now = new Date()) {
     if (!w.asked && !w.text && minutes >= at(WORD_FROM) && minutes <= at(WORD_LAST)) {
       let ready = minutes >= at(WORD_NO_DIGEST);
       if (digestSentOn() === minskDay(now)) ready = now - require('fs').statSync(DIGEST_SENT_FILE).mtimeMs >= WORD_PAUSE;
-      if (!ready) return;
+      if (!ready || await marketsShut(now)) return;
       const m = await bot.telegram.sendMessage(chatId, `${WORD_TITLE}\n${levelLine()}\n\n${WORD_QUESTION}`, { parse_mode: 'HTML', reply_markup: entryKeyboard() });
       saveWord(day, { asked: m.message_id, q: WORD_QUESTIONS });
     }
@@ -1485,6 +1495,11 @@ async function showWord(ctx, now = new Date()) {
   const [h, m] = WORD_CLOSE.split(':').map(Number);
   if (isWeekendInMinsk(now) || minutesIn(now, 'Europe/Minsk').minutes >= h * 60 + m) {
     await ctx.reply(`${head}\n\nНа сегодня плана нет.`, { reply_markup: entryKeyboard() });
+    return;
+  }
+  const opens = await marketsShut(now);
+  if (opens) {
+    await ctx.reply(`${head}\n\nРынок сегодня закрыт, план не нужен. Откроется ${minskDayTime(opens)}.`, { reply_markup: entryKeyboard() });
     return;
   }
   const sent = await ctx.reply(`${head}\n\nСегодня слово ещё не дано. ${WORD_QUESTION}`, { parse_mode: 'HTML', reply_markup: entryKeyboard() });
