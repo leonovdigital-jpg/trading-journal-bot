@@ -264,6 +264,7 @@ function doPost(e) {
     if (data.action === 'setComment')    return setComment(ss, sheet, data);
     if (data.action === 'setWord')       return setWord(ss, data);
     if (data.action === 'getWords')      return getWords(ss);
+    if (data.action === 'setMistakes')   return setMistakes(ss, data);
     if (data.action === 'markReportSent') return markReportSent(ss, data);
     if (data.action === 'addPropColumns') {
       // test: прогон на копии листа «Traders тест» — без Props и «Статистики»
@@ -871,6 +872,27 @@ function setWord(ss, data) {
     .setValues([[day, String(data.text || '').slice(0, 5000).replace(/^(?=[='+])/, "'"), String(data.at || ''), String(data.kept || ''), String(data.keptAt || '')]]);
   sheet.getRange(at, 2).setWrap(true);
   return createResponse(true, 'слово записано', { row: at });
+}
+
+// «Ошибки недели» (31.12.2026): его разбор за неделю, ключ — понедельник. Запись целиком, повтор безопасен.
+var MISTAKES_SHEET = 'Ошибки недели';
+function setMistakes(ss, data) {
+  var week = String(data.week || '');
+  if (!/^\d{4}-\d\d-\d\d$/.test(week)) return createResponse(false, 'нет недели');
+  var sheet = ss.getSheetByName(MISTAKES_SHEET);
+  if (!sheet) {
+    sheet = ss.insertSheet(MISTAKES_SHEET, ss.getSheets().length);
+    sheet.getRange(1, 1, 1, 3).setValues([['Неделя с', 'Ошибки и выводы', 'Записан']]).setFontWeight('bold');
+    sheet.setColumnWidth(2, 600);
+    sheet.setFrozenRows(1);
+  }
+  var last = sheet.getLastRow(), at = last + 1;
+  var weeks = last > 1 ? sheet.getRange(2, 1, last - 1, 1).getDisplayValues() : [];
+  for (var i = 0; i < weeks.length; i++) if (weeks[i][0] === week) at = i + 2;
+  sheet.getRange(at, 1, 1, 3).setNumberFormat('@').setVerticalAlignment('top')
+    .setValues([[week, String(data.text || '').slice(0, 5000).replace(/^(?=[='+])/, "'"), String(data.at || '')]]);
+  sheet.getRange(at, 2).setWrap(true);
+  return createResponse(true, 'записано', { row: at });
 }
 
 function getWords(ss) {

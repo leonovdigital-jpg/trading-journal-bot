@@ -1333,8 +1333,9 @@ const WORD_QUESTIONS = [
 const WORD_GAPS = [3];                                  // после этих вопросов пустая строка
 // HTML: вопросы жирным, отправлять с parse_mode
 const WORD_QUESTION = 'Дай слово на сегодня:\n\n' + WORD_QUESTIONS.map((q, i) => `<b>${i + 1}. ${q}</b>${WORD_GAPS.includes(i + 1) ? '\n' : ''}`).join('\n') +
-  '\n\nОтветь одним сообщением, каждый ответ с новой строки, по порядку. Номера не нужны. Пропускаешь вопрос: поставь «-».\n\nСделка не по ТС сбрасывает уровень на 0.\n\n' +
-  '<b>ВАЖНО: Перечитай Последствия нарушения моего ТС</b>';
+  '\n\nОтветь одним сообщением, каждый ответ с новой строки, по порядку. Номера не нужны. Пропускаешь вопрос: поставь «-».\n\nСделка не по ТС сбрасывает уровень на 0.';
+// Ошибки прошлой недели — перед напоминанием: оно, по его просьбе, самое последнее
+const wordAsk = now => `${WORD_QUESTION}\n\n${mistakesBlock(now)}\n\n<b>ВАЖНО: Перечитай Последствия нарушения моего ТС</b>`;
 
 // Разбор плана. Обычно он пишет без номеров: одна строка — один ответ, по порядку вопросов
 // (30.12.2026). Номера «1) …», «2. …» тоже понимаем, тогда строка без номера продолжает ответ выше.
@@ -1455,8 +1456,9 @@ async function wordTick(now = new Date()) {
       let ready = minutes >= at(WORD_NO_DIGEST);
       if (digestSentOn() === minskDay(now)) ready = now - require('fs').statSync(DIGEST_SENT_FILE).mtimeMs >= WORD_PAUSE;
       if (!ready || await marketsShut(now)) return;
-      const m = await bot.telegram.sendMessage(chatId, `${WORD_TITLE}\n${levelLine()}\n\n${WORD_QUESTION}`, { parse_mode: 'HTML', reply_markup: entryKeyboard() });
+      const m = await bot.telegram.sendMessage(chatId, `${WORD_TITLE}\n${levelLine()}\n\n${wordAsk(now)}`, { parse_mode: 'HTML', reply_markup: entryKeyboard() });
       saveWord(day, { asked: m.message_id, q: WORD_QUESTIONS });
+      saveMistakes({ ask: null });                     // дальше ждём план, а не ошибки
     }
   } finally { wordBusy = false; }
 }
@@ -1502,14 +1504,120 @@ async function showWord(ctx, now = new Date()) {
     await ctx.reply(`${head}\n\nРынок сегодня закрыт, план не нужен. Откроется ${minskDayTime(opens)}.`, { reply_markup: entryKeyboard() });
     return;
   }
-  const sent = await ctx.reply(`${head}\n\nСегодня слово ещё не дано. ${WORD_QUESTION}`, { parse_mode: 'HTML', reply_markup: entryKeyboard() });
+  const sent = await ctx.reply(`${head}\n\nСегодня слово ещё не дано. ${wordAsk(now)}`, { parse_mode: 'HTML', reply_markup: entryKeyboard() });
   saveWord(day, { asked: sent.message_id, q: WORD_QUESTIONS });
+  saveMistakes({ ask: null });
 }
 bot.command('slovo', async (ctx) => { await showWord(ctx); });
 
+// «Ошибки недели» (просьба пользователя 31.12.2026): в субботу он разбирает ошибки и пишет выводы, а на
+// следующей неделе они приходят внизу утренней «Цены слова». Ключ — понедельник недели, о которой запись.
+const MISTAKES_FILE = process.env.MISTAKES_FILE || `${__dirname}/mistakes.json`;
+const MISTAKES_FROM = '10:00', MISTAKES_LAST = '20:00';       // в 09:00 приходит разбор журнала с цифрами
+const MISTAKES_ASK_TTL = 36 * 3600 * 1000;                    // столько ждём текст без ответа на сообщение
+const MISTAKES_MAX = 2500;                                    // чтобы утреннее сообщение влезло в Телеграм
+let mistakesBusy = false, mistakesSyncAt = 0;
+
+// { weeks: { 'ГГГГ-ММ-ДД': { text, at, dirty } }, ask: { id, week, at, fresh }, saved: { id, week }, reminded }
+function loadMistakes() {
+  try { return Object.assign({ weeks: {} }, JSON.parse(require('fs').readFileSync(MISTAKES_FILE, 'utf8'))); } catch (e) { return { weeks: {} }; }
+}
+function saveMistakes(patch) {
+  const fs = require('fs'), all = Object.assign(loadMistakes(), patch);
+  fs.writeFileSync(`${MISTAKES_FILE}.tmp`, JSON.stringify(all));
+  fs.renameSync(`${MISTAKES_FILE}.tmp`, MISTAKES_FILE);
+}
+const shiftDay = (day, n) => new Date(Date.parse(`${day}T00:00:00Z`) + n * 86400000).toISOString().slice(0, 10);
+const weekOf = now => { const day = wordDay(now); return shiftDay(day, -(new Date(`${day}T00:00:00Z`).getUTCDay() + 6) % 7); };
+const weekName = week => [week, shiftDay(week, 6)].map(d => `${d.slice(8)}.${d.slice(5, 7)}`).join('–');
+const escHtml = t => String(t).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+
+// Блок для утра: прошлая неделя, а если её не разобрал — последняя запись с датами, чтобы не путать.
+function mistakesBlock(now) {
+  const { weeks } = loadMistakes(), prev = shiftDay(weekOf(now), -7);
+  const week = Object.keys(weeks).filter(w => w <= prev && weeks[w].text).sort().pop();
+  if (!week) return `<b>📉 Ошибки прошлой недели</b>\nНе записаны. Кнопка «${MISTAKES_BUTTON}» внизу.`;
+  return `<b>📉 ${week === prev ? 'Ошибки прошлой недели' : `Ошибки недели ${weekName(week)} (за прошлую не записаны)`}</b>\n${escHtml(weeks[week].text)}`;
+}
+
+async function syncMistakes() {
+  mistakesSyncAt = Date.now();
+  for (const [week, w] of Object.entries(loadMistakes().weeks)) {
+    if (!w.dirty) continue;
+    const res = await sheetsPost({ action: 'setMistakes', week, text: w.text, at: w.at });
+    if (!res.success) throw new Error(res.message || 'таблица не ответила');
+    const { weeks } = loadMistakes();
+    if (weeks[week].dirty === w.dirty) { weeks[week].dirty = 0; saveMistakes({ weeks }); }
+  }
+}
+
+const MISTAKES_ASK = 'Напиши одним сообщением:\n1. Какие ошибки были на этой неделе?\n2. Какие выводы на следующую?';
+function mistakesKeyboard(week, has) {
+  return { inline_keyboard: [has
+    ? [{ text: '✏️ Дописать', callback_data: `mist_a_${week}` }, { text: '🔄 Написать заново', callback_data: `mist_n_${week}` }]
+    : [{ text: '✏️ Записать', callback_data: `mist_a_${week}` }]] };
+}
+async function showMistakes(ctx, now = new Date()) {
+  if (ctx.chat.id !== adminChatId()) return;
+  const { weeks } = loadMistakes(), week = weekOf(now), prev = shiftDay(week, -7);
+  const part = (title, w) => `<b>${title} (${weekName(w)})</b>\n${weeks[w] ? escHtml(weeks[w].text) : 'Пока не записаны.'}`;
+  await ctx.reply(`📉 Ошибки недели\n\n${part('Эта неделя', week)}${weeks[prev] && (weeks[prev].text + (weeks[week] ? weeks[week].text : '')).length < 3500 ? '\n\n' + part('Прошлая', prev) : ''}`,
+    { parse_mode: 'HTML', reply_markup: mistakesKeyboard(week, Boolean(weeks[week])) });
+}
+bot.command('oshibki', async (ctx) => { await showMistakes(ctx); });
+
+bot.action(/^mist_([an])_(\d{4}-\d\d-\d\d)$/, async (ctx) => {
+  await ctx.answerCbQuery().catch(() => {});
+  if (ctx.chat.id !== adminChatId()) return;
+  const week = ctx.match[2], has = loadMistakes().weeks[week], fresh = ctx.match[1] === 'n' && Boolean(has);
+  const m = await ctx.reply(`📉 Неделя ${weekName(week)}\n\n${MISTAKES_ASK}` +
+    (fresh ? '\n\nНовый текст заменит прежний.' : has ? '\n\nДопишу к тому, что уже есть.' : ''));
+  saveMistakes({ ask: { id: m.message_id, week, at: Date.now(), fresh } });
+});
+
+// Текст принимаем ответом на сообщение бота или просто следующим сообщением, если сделка не заполняется.
+async function takeMistakes(ctx, text, idle, now = new Date()) {
+  if (ctx.chat.id !== adminChatId()) return false;
+  const all = loadMistakes(), reply = ctx.message.reply_to_message && ctx.message.reply_to_message.message_id;
+  const waiting = all.ask && now - all.ask.at < MISTAKES_ASK_TTL ? all.ask : null;
+  const to = reply ? [all.ask, all.saved].find(x => x && x.id === reply) : idle ? waiting : null;
+  if (!to || !text.trim()) return false;
+  const old = all.weeks[to.week], add = old && !to.fresh;
+  const next = add ? `${old.text}\n${text.trim()}` : text.trim();
+  if (next.length > MISTAKES_MAX) {
+    await ctx.reply(`❌ Слишком длинно: ${next.length} знаков, влезает ${MISTAKES_MAX}. Сократи и пришли ещё раз.`);
+    return true;
+  }
+  all.weeks[to.week] = { text: next, at: wordStamp(now), dirty: Date.now() };
+  const m = await ctx.reply(`✅ ${add ? 'Дописал' : 'Записал'}. Неделя ${weekName(to.week)}. Покажу внизу «Цены слова» на следующей неделе.\n\nНужно дописать: ответь на это сообщение.`,
+    { reply_markup: entryKeyboard() });
+  saveMistakes({ weeks: all.weeks, ask: null, saved: { id: m.message_id, week: to.week } });
+  syncMistakes().catch(e => console.error('Ошибки недели, таблица:', e.message));
+  return true;
+}
+
+async function mistakesTick(now = new Date()) {
+  const chatId = adminChatId();
+  if (mistakesBusy || !chatId) return;
+  mistakesBusy = true;
+  try {
+    const all = loadMistakes(), week = weekOf(now), old = all.weeks[week];
+    if (Date.now() - mistakesSyncAt > 10 * 60 * 1000 && Object.values(all.weeks).some(w => w.dirty)) {
+      syncMistakes().catch(e => console.error('Ошибки недели, таблица:', e.message));
+    }
+    const hhmm = minskTime(now);
+    if (new Date(`${wordDay(now)}T00:00:00Z`).getUTCDay() !== 6 || all.reminded === week || hhmm < MISTAKES_FROM || hhmm > MISTAKES_LAST) return;
+    const m = await bot.telegram.sendMessage(chatId, `📉 <b>Суббота: разбор ошибок недели ${weekName(week)}</b>\n\n` +
+      (old ? `Уже записано:\n${escHtml(old.text)}\n\nЧто добавить? ` : '') + MISTAKES_ASK +
+      '\n\nНа следующей неделе это будет приходить каждое утро внизу «Цены слова».', { parse_mode: 'HTML', reply_markup: entryKeyboard() });
+    saveMistakes({ reminded: week, ask: { id: m.message_id, week, at: now.getTime(), fresh: false } });
+  } finally { mistakesBusy = false; }
+}
+
 bot.on('voice', async (ctx) => {
-  const w = loadWords()[wordDay(new Date())];
-  if (ctx.chat.id === adminChatId() && w && w.asked && !w.text) await ctx.reply('Голосовые я не понимаю. Напиши план текстом или надиктуй через микрофон на клавиатуре.');
+  const w = loadWords()[wordDay(new Date())], ask = loadMistakes().ask;
+  if (ctx.chat.id === adminChatId() && ask && Date.now() - ask.at < MISTAKES_ASK_TTL) await ctx.reply('Голосовые я не понимаю. Напиши ошибки текстом или надиктуй через микрофон на клавиатуре.');
+  else if (ctx.chat.id === adminChatId() && w && w.asked && !w.text) await ctx.reply('Голосовые я не понимаю. Напиши план текстом или надиктуй через микрофон на клавиатуре.');
 });
 
 bot.on('document', async (ctx) => {
@@ -1544,6 +1652,7 @@ function startWatchdog() {
       deliverNews().catch(e => console.error('Внеплановые события:', e.message));
       checkExits().catch(e => console.error('Проверка выходов:', e.message));
       wordTick().catch(e => console.error('Слово дня:', e.message));
+      mistakesTick().catch(e => console.error('Ошибки недели:', e.message));
     }, REMIND_TICK);
     remindTimer.unref();
   }
@@ -1871,10 +1980,11 @@ function entryShotOpts(state) {
 const ADD_BUTTON = '➕ Аккаунт';
 const RULES_BUTTON = '📋 Правила';
 const WORD_BUTTON = '🤝 Цена слова';
+const MISTAKES_BUTTON = '📉 Ошибки недели';
 
 function entryKeyboard() {
   return {
-    keyboard: [[{ text: ENTRY_BUTTON }, { text: ADD_BUTTON }], [{ text: RULES_BUTTON }, { text: WORD_BUTTON }]],
+    keyboard: [[{ text: ENTRY_BUTTON }, { text: ADD_BUTTON }], [{ text: RULES_BUTTON }, { text: WORD_BUTTON }], [{ text: MISTAKES_BUTTON }]],
     resize_keyboard: true, is_persistent: true
   };
 }
@@ -2519,6 +2629,12 @@ bot.on('text', async (ctx) => {
       return;
     }
 
+    if (text.trim() === MISTAKES_BUTTON) {
+      await showMistakes(ctx);
+      return;
+    }
+
+    if (await takeMistakes(ctx, text, !state.step || state.step === 'idle')) return;
     if (await takeWord(ctx, text, !state.step || state.step === 'idle')) return;
 
 
@@ -3049,6 +3165,7 @@ if (require.main === module) app.listen(PORT, async () => {
     { command: 'vhod', description: '🧨 Начать вход в сделку' },
     { command: 'dobor', description: '➕ Добавить аккаунт в открытую сделку' },
     { command: 'slovo', description: '🤝 Мой уровень и план на сегодня' },
+    { command: 'oshibki', description: '📉 Ошибки и выводы недели' },
     { command: 'pravila', description: '📋 За что закроют счёт или срежут выплату' },
     { command: 'closetrade', description: 'Закрыть сделку' },
     { command: 'stats', description: 'Балансы и месяц по пропам' },
