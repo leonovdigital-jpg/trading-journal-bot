@@ -2097,6 +2097,32 @@ async function askFeelingsAfter(ctx, state) {
   });
 }
 
+// «Зашёл по ТС?» (31.12.2026, просьба пользователя) — после записи закрытия, когда сделка закрыта на всех
+// счетах. Кнопки привязаны к сделке, а не к диалогу: ответить или поменять ответ можно в любой момент.
+function tsKeyboard(key, value) {
+  const b = (v, t) => ({ text: value === v ? `${t} (выбрано)` : t, callback_data: `ts_${v === 'да' ? 'y' : 'n'}_${key}` });
+  return { inline_keyboard: [[b('да', '✅ Да'), b('нет', '❌ Нет')]] };
+}
+async function askByTs(ctx, trade) {
+  const m = String(trade.dateTime || '').match(/^(\d\d)\.(\d\d)\.(\d{4}), (\d\d):(\d\d):(\d\d)$/);
+  if (!m) { console.error('По ТС: непонятное время сделки', trade.dateTime); return; }
+  await ctx.reply(`📐 ${trade.pair}, вход ${m[1]}.${m[2]} в ${m[4]}:${m[5]}\n\nЗашёл по ТС?`,
+    { reply_markup: tsKeyboard(`${trade.row}_${m[3]}${m[2]}${m[1]}${m[4]}${m[5]}${m[6]}`) });
+}
+bot.action(/^ts_([yn])_((\d+)_(\d{14}))$/, async (ctx) => {
+  await ctx.answerCbQuery('Записываю…').catch(() => {});
+  if (ctx.chat.id !== adminChatId()) return;
+  const value = ctx.match[1] === 'y' ? 'да' : 'нет';
+  try {
+    const res = await sheetsPost({ action: 'setByTs', row: Number(ctx.match[3]), opened: ctx.match[4], value });
+    if (!res.success) throw new Error(res.message || 'таблица не ответила');
+    await ctx.editMessageReplyMarkup(tsKeyboard(ctx.match[2], value)).catch(() => {});
+  } catch (e) {
+    console.error('По ТС:', e.message);
+    await ctx.reply('❌ Ответ не записался. Нажми кнопку ещё раз.');
+  }
+});
+
 async function finishClose(ctx, state) {
   const trade = state.closingTrade;
   const results = state.closeResults || [];
@@ -2157,6 +2183,7 @@ async function finishClose(ctx, state) {
   if (skipped.length > 0) text += `\n\n⏳ Ещё открыто: ${skipped.join(', ')} — закроешь через /closetrade`;
 
   await ctx.reply(text);
+  if (skipped.length === 0) await askByTs(ctx, trade);
 }
 
 /*** Команды ***/

@@ -24,7 +24,7 @@ const now = () => iso(new Date());
 
 let D = null;
 const h = new URLSearchParams(location.hash.slice(1));
-const Q = { v: h.get('v') || 'o', p: h.get('p') || 'm', a: h.get('a') || 'Все', d: h.get('d') || '', f: h.get('f') || '', t: h.get('t') || '', pair: '', ses: '', gr: '', res: '', tf: '', cal: '', n: 20 };
+const Q = { v: h.get('v') || 'o', p: h.get('p') || 'm', a: h.get('a') || 'Все', d: h.get('d') || '', f: h.get('f') || '', t: h.get('t') || '', pair: '', ses: '', gr: '', ts: '', res: '', tf: '', cal: '', n: 20 };
 
 function range() {
   const t = new Date(), y = t.getFullYear(), m = t.getMonth();
@@ -34,6 +34,7 @@ function range() {
   if (Q.p === 'c') return [Q.f || '0000', Q.t || '9999'];
   return ['0000', '9999'];
 }
+const byTs = t => t.byTs === 'да' ? 'По ТС' : t.byTs === 'нет' ? 'Не по ТС' : NONE;
 const grade = t => GRADES.includes(t.grade) ? t.grade : NONE;
 
 // Сделка за период: день = день закрытия (нет даты закрытия — день входа). Открытые в расчёты не идут.
@@ -102,11 +103,21 @@ function split(x, key, title) {
   const e = Object.entries(o).map(([k, v]) => [k, stat(v)]).sort((a, b) => b[1].r - a[1].r), mx = Math.max(1, ...e.map(i => Math.abs(i[1].r)));
   return `<div class="c"><h2>${title} <span class="m">сумма R · сделок · винрейт</span></h2>${e.map(([k, s]) => `<div class="row"><span>${esc(k)}</span><div class="tr" data-tip="${esc(k)}: ${usd(s.usd)}, ${s.w} плюс, ${s.l} минус, ${s.z} б/у"><i style="${s.r < 0 ? 'right' : 'left'}:50%;width:${Math.abs(s.r) / mx * 50}%;background:${s.r < 0 ? '#D9482B' : '#12805C'};border-radius:${s.r < 0 ? '4px 0 0 4px' : '0 4px 4px 0'}"></i></div><b class="n ${cl(s.r)}">${rr(s.r)}</b><span class="m n">${s.n} сд. · ${s.wr === null ? '—' : s.wr + '%'}</span></div>`).join('') || '<p class="m">Нет сделок.</p>'}</div>`;
 }
+// Доход по ТС и не по ТС. Ответ даётся кнопкой в боте после закрытия, у старых сделок его нет.
+function tsCard(x) {
+  const none = x.filter(i => byTs(i.t) === NONE).length;
+  const side = name => {
+    const s = stat(x.filter(i => byTs(i.t) === name));
+    return `<div><span class="m">${name}</span><div class="v ${s.n ? cl(s.usd) : ''}">${s.n ? usd(s.usd) : '—'}</div><span class="m">${s.n ? `${rr(s.r)} · ${s.n} сд. · винрейт ${s.wr === null ? '—' : s.wr + '%'}` : 'сделок нет'}</span></div>`;
+  };
+  return `<div class="c"><h2>По ТС и не по ТС <span class="m">закрытые сделки${none ? `, без ответа ${none}` : ''}</span></h2><div class="two">${side('По ТС')}${side('Не по ТС')}</div></div>`;
+}
 function overview() {
   const all = items().filter(i => i.done.length), x = all.filter(inRange), s = stat(x), e = curve(x);
   const tile = (n, v, sub, c = '') => `<div class="c"><span class="m">${n}</span><div class="v ${c}">${v}</div><span class="m">${sub}</span></div>`;
   return `<div class="k">${tile('Результат', usd(s.usd), rr(s.r) + ' в сумме', cl(s.usd))}${tile('Сделок', s.n, `${s.w} плюс · ${s.l} минус · ${s.z} б/у`)}${tile('Винрейт без б/у', s.wr === null ? '—' : s.wr + '%', `${s.w} из ${s.w + s.l}`)}${tile('Профит-фактор', s.pf === null ? '—' : s.pf.toFixed(2), 'прибыль / убыток')}${tile('Макс. откат', usd(e.dd), 'от пика, по дням')}</div>` +
     `<div class="two">${calendar(all)}<div class="c"><h2>Накопленный результат <span class="m">${PER[Q.p].toLowerCase()}</span></h2>${e.svg}</div></div>` +
+    tsCard(x) +
     `<div class="three">${split(x, t => t.pair, 'По активам')}${split(x, t => t.session, 'По сессиям')}${split(x, grade, 'По контексту и классу')}</div>`;
 }
 function accounts() {
@@ -171,13 +182,13 @@ function trades() {
   const base = items().filter(i => Q.d ? i.done.length && i.day === Q.d : inRange(i));
   const opts = (k, name, list) => `<select data-sel="${k}" aria-label="${name}"><option value="">${name}: все</option>${list.map(v => `<option ${Q[k] === v ? 'selected' : ''}>${esc(v)}</option>`).join('')}</select>`;
   const uniq = f => [...new Set(base.map(i => f(i.t) || NONE))].sort(), res = i => !i.done.length ? 'открыта' : i.usd > 0 ? 'плюс' : i.usd < 0 ? 'минус' : 'б/у';
-  const x = base.filter(i => (!Q.pair || (i.t.pair || NONE) === Q.pair) && (!Q.ses || (i.t.session || NONE) === Q.ses) && (!Q.gr || grade(i.t) === Q.gr) && (!Q.res || res(i) === Q.res)).reverse(), s = stat(x.filter(i => i.done.length));
-  const head = `<div class="fl">${Q.d ? `<button class="chip" data-set="day=">День ${dm(Q.d)} ✕</button>` : ''}${opts('pair', 'Актив', uniq(t => t.pair))}${opts('ses', 'Сессия', uniq(t => t.session))}${opts('gr', 'Контекст / класс', uniq(grade))}${opts('res', 'Итог', ['плюс', 'минус', 'б/у', 'открыта'])}<span class="m">закрытых ${s.n} · ${usd(s.usd)} · ${rr(s.r)}</span></div>`;
+  const x = base.filter(i => (!Q.pair || (i.t.pair || NONE) === Q.pair) && (!Q.ses || (i.t.session || NONE) === Q.ses) && (!Q.gr || grade(i.t) === Q.gr) && (!Q.ts || byTs(i.t) === Q.ts) && (!Q.res || res(i) === Q.res)).reverse(), s = stat(x.filter(i => i.done.length));
+  const head = `<div class="fl">${Q.d ? `<button class="chip" data-set="day=">День ${dm(Q.d)} ✕</button>` : ''}${opts('pair', 'Актив', uniq(t => t.pair))}${opts('ses', 'Сессия', uniq(t => t.session))}${opts('gr', 'Контекст / класс', uniq(grade))}${opts('ts', 'ТС', uniq(byTs))}${opts('res', 'Итог', ['плюс', 'минус', 'б/у', 'открыта'])}<span class="m">закрытых ${s.n} · ${usd(s.usd)} · ${rr(s.r)}</span></div>`;
   return head + (Q.d ? wordCard(Q.d) : '') + (x.slice(0, Q.n).map(i => {
     const t = i.t, sh = SHOTS.map(([k, n]) => [shotId(t.shots[k]), n]).filter(a => a[0]), id = sh.length && sh[0][0], url = a => 'https://www.tradingview.com/x/' + a + '/';
     const txt = (n, v) => v ? `<p class="tx"><b>${n}:</b> ${esc(v)}</p>` : '';
     return `<div class="c trd"><div>${id ? `<a href="${url(id)}" target="_blank" rel="noopener"><img loading="lazy" src="https://s3.tradingview.com/snapshots/${id[0].toLowerCase()}/${id}.png" alt="Скрин сделки ${esc(t.pair)} ${dm(t.openedAt)}"></a><div class="sh">${sh.map(a => `<a href="${url(a[0])}" target="_blank" rel="noopener">${a[1]}</a>`).join('')}</div>` : '<span class="m">скринов нет</span>'}</div>` +
-      `<div><b style="font-size:16px">${esc(t.pair)} ${t.plan ? esc(t.plan.side) : ''}</b> <span class="m">${dm(t.openedAt)}.${t.openedAt.slice(0, 4)} ${t.openedAt.slice(11, 16)}</span><div class="tags">${[t.session, grade(t) !== NONE && (t.grade.includes('контекст') ? t.grade : 'Класс ' + t.grade), t.entryClass, t.plan && t.plan.rr !== null && 'План ' + t.plan.rr + 'R'].filter(Boolean).map(z => `<span class="tg">${esc(z)}</span>`).join('')}</div>${txt('За', t.thoughts)}${txt('Против', t.against)}${txt('Вывод', t.notes)}</div>` +
+      `<div><b style="font-size:16px">${esc(t.pair)} ${t.plan ? esc(t.plan.side) : ''}</b> <span class="m">${dm(t.openedAt)}.${t.openedAt.slice(0, 4)} ${t.openedAt.slice(11, 16)}</span><div class="tags">${[t.session, grade(t) !== NONE && (t.grade.includes('контекст') ? t.grade : 'Класс ' + t.grade), t.entryClass, byTs(t) !== NONE && byTs(t), t.plan && t.plan.rr !== null && 'План ' + t.plan.rr + 'R'].filter(Boolean).map(z => `<span class="tg">${esc(z)}</span>`).join('')}</div>${txt('За', t.thoughts)}${txt('Против', t.against)}${txt('Вывод', t.notes)}</div>` +
       `<div>${i.done.length ? `<div class="v ${cl(i.usd)}" style="margin-top:0">${usd(i.usd)}</div><div class="m">${rr(i.r, 2)}</div>` : '<div class="v" style="margin-top:0">открыта</div>'}${(e => e && e.held !== null ? `<div class="ln"><span class="m">Если бы держал</span><b>${rr(e.held, 2)}</b></div>` : '')(exit(i))}${i.mine.map(a => `<div class="ln"><span class="m">${esc(a.prop)}</span><b class="${cl(a.usd)}">${a.usd === null ? 'открыта' : usd(a.usd)}</b></div>`).join('')}</div></div>`;
   }).join('') || '<div class="c">Сделок нет.</div>') + (x.length > Q.n ? `<button class="more" data-set="n=${Q.n + 20}">Показать ещё (${x.length - Q.n})</button>` : '');
 }
@@ -195,7 +206,7 @@ function draw() {
   history.replaceState(null, '', '#' + new URLSearchParams(Object.entries({ v: Q.v, p: Q.p, a: Q.a, d: Q.d, f: Q.f, t: Q.t }).filter(e => e[1])));
 }
 function set(k, v) {
-  if (k === 'day') { Q.d = v; if (v) { Q.v = 't'; Q.pair = Q.ses = Q.gr = Q.res = ''; } }
+  if (k === 'day') { Q.d = v; if (v) { Q.v = 't'; Q.pair = Q.ses = Q.gr = Q.ts = Q.res = ''; } }
   else Q[k] = k === 'n' ? +v : v;
   if (k === 'p') { Q.d = Q.cal = ''; if (v === 'c' && !Q.f) { Q.f = now().slice(0, 8) + '01'; Q.t = now(); } }
   if (k === 'f' || k === 't') Q.cal = '';

@@ -76,6 +76,10 @@ function shot1mCol() { return whatIfCol(WHATIF_FIELDS.length); }
 var CLOSE_1M_TITLE = 'Скрин закрытия 1м';
 function close1mCol() { return shot1mCol() + 1; }
 
+// «Зашёл по ТС?» — ответ кнопкой после закрытия (с 31.12.2026): «да» / «нет» / пусто.
+var BY_TS_TITLE = 'По ТС';
+function byTsCol() { return close1mCol() + 1; }
+
 var PROPS_SHEET = 'Props';
 var STATS_SHEET = 'Статистика';
 var PROPS_MAX_ROW = 50;
@@ -252,6 +256,7 @@ function doPost(e) {
     if (data.action === 'setRulesCard')  return setRulesCard(ss, data);
     if (data.action === 'getRulesCards') return getRulesCards(ss);
     if (data.action === 'getFpCalendar') return getFpCalendar();
+    if (data.action === 'setByTs')       return setByTs(ss, sheet, data);
     if (data.action === 'setWord')       return setWord(ss, data);
     if (data.action === 'getWords')      return getWords(ss);
     if (data.action === 'markReportSent') return markReportSent(ss, data);
@@ -460,6 +465,24 @@ function setCells(sheet, data) {
   return createResponse(true, 'cells set', { row: row, written: written });
 }
 
+// { row, opened: 'yyyyMMddHHmmss', value: 'да' | 'нет' | '' }. Кнопка живёт в чате сколько угодно, и строки
+// могли сдвинуться: сверяем время входа, не совпало — ищем сделку по нему.
+function setByTs(ss, sheet, data) {
+  var value = String(data.value || '').toLowerCase();
+  if (['да', 'нет', ''].indexOf(value) === -1) return createResponse(false, 'нужно «да» или «нет»');
+  var tz = ss.getSpreadsheetTimeZone(), last = sheet.getLastRow(), row = 0;
+  var same = function (v) { return v instanceof Date && Utilities.formatDate(v, tz, 'yyyyMMddHHmmss') === String(data.opened); };
+  var dates = last > 1 ? sheet.getRange(2, 1, last - 1, 1).getValues() : [];
+  var want = Number(data.row) - 2;
+  if (dates[want] && same(dates[want][0])) row = want + 2;
+  for (var i = 0; !row && i < dates.length; i++) if (same(dates[i][0])) row = i + 2;
+  if (!row) return createResponse(false, 'сделка не найдена');
+  ensureColumns(sheet, byTsCol());
+  sheet.getRange(1, byTsCol()).setValue(BY_TS_TITLE).setFontWeight('bold');
+  sheet.getRange(row, byTsCol()).setValue(value);
+  return createResponse(true, 'записано', { row: row, value: value });
+}
+
 // { items: [{ row, openedAt, outcome, r, at, best }] }. openedAt сверяем с колонкой A:
 // если строки в таблице сдвинулись, результат не должен попасть в чужую сделку.
 function setWhatIf(ss, sheet, data) {
@@ -663,6 +686,7 @@ function weeklyTrades(ss, sheet, data) {
       grade: String(row[COL_GRADE - 1] || ''),
       entryClass: String(row[entryClassCol() - 1] || ''),
       filled: String(row[filledCol() - 1] || ''),
+      byTs: String(row[byTsCol() - 1] || ''),
       shots: {
         m1: String(row[shot1mCol() - 1] || ''),
         m5: String(row[COL_SHOT_5M - 1] || ''),
@@ -1772,6 +1796,8 @@ function buildHeaders(sheet) {
   }
   // план и класс входа живут правее служебных колонок — их подписи возвращаем
   ensureShot1m(sheet);
+  ensureColumns(sheet, byTsCol());
+  sheet.getRange(1, byTsCol()).setValue(BY_TS_TITLE).setFontWeight('bold');
   sheet.getRange(1, planCol(0), 1, PLAN_FIELDS.length).setValues([PLAN_FIELDS]).setFontWeight('bold');
   sheet.getRange(1, entryClassCol()).setValue(ENTRY_CLASS_TITLE).setFontWeight('bold');
   sheet.getRange(1, filledCol()).setValue(FILLED_TITLE).setFontWeight('bold');
