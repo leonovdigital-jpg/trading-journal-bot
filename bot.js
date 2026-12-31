@@ -1386,11 +1386,11 @@ function saveWord(day, patch) {
   fs.renameSync(`${WORD_FILE}.tmp`, WORD_FILE);
   return all[day];
 }
-// Уровень как в игре: сдержал слово +1, нарушил −3, ниже нуля не падает. День без плана или без
+// Уровень как в игре: сдержал слово +1, нарушил — сразу 0 (31.12.2026, раньше −3). День без плана или без
 // ответа ничего не меняет. Считается заново по всем дням, поэтому исправленный ответ его не портит.
 // Та же функция есть в кабинете (dash/web/app.js), менять вместе.
 function wordLevel(words) {
-  return Object.keys(words).sort().reduce((n, d) => words[d].kept === 'да' ? n + 1 : words[d].kept === 'нет' ? Math.max(0, n - 3) : n, 0);
+  return Object.keys(words).sort().reduce((n, d) => words[d].kept === 'да' ? n + 1 : words[d].kept === 'нет' ? 0 : n, 0);
 }
 const levelLine = () => `🎮 Твой уровень: ${wordLevel(loadWords())}`;
 

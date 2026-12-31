@@ -65,8 +65,8 @@ function curve(x) {
 }
 // Слово дня: план с утра и ответ в 22:00, сдержал ли. Пишет бот, в общей копии кабинета этого нет.
 const word = d => (D.words || []).find(w => w.day === d && w.text);
-// Уровень: сдержал +1, нарушил −3, не ниже нуля. Та же функция есть в bot.js, менять вместе.
-const level = () => [...(D.words || [])].sort((a, b) => a.day < b.day ? -1 : 1).reduce((n, w) => w.kept === 'да' ? n + 1 : w.kept === 'нет' ? Math.max(0, n - 3) : n, 0);
+// Уровень: сдержал +1, нарушил — сразу 0. Та же функция есть в bot.js, менять вместе.
+const level = () => [...(D.words || [])].sort((a, b) => a.day < b.day ? -1 : 1).reduce((n, w) => w.kept === 'да' ? n + 1 : w.kept === 'нет' ? 0 : n, 0);
 const WORD = { 'да': ['✓', 'g', 'слово сдержал'], 'нет': ['✕', 'r', 'слово не сдержал'], '': ['?', 'm', 'ответа ещё нет'] };
 const wordOf = w => WORD[w.kept] || WORD[''];
 const mark = w => w ? `<em class="wm ${wordOf(w)[1]}" title="${wordOf(w)[2]}">${wordOf(w)[0]}</em>` : '';
