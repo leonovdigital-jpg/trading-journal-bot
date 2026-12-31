@@ -178,6 +178,17 @@ function exits() {
 }
 const SHOTS = [['close5m', 'Закрытие 5m'], ['close1m', 'Закрытие 1m'], ['close1h', 'Закрытие 1H'], ['m1', '1m'], ['m5', '5m'], ['h1', '1H'], ['h4', '4H'], ['d1', '1D'], ['dxyH1', 'DXY 1H'], ['dxyH4', 'DXY 4H'], ['dxyD1', 'DXY 1D']];
 const shotId = u => (/^https:\/\/(?:www\.)?tradingview\.com\/x\/(\w+)/.exec(u || '') || [])[1];
+// Комментарий к сделке. DRAFT — то, что пишется сейчас: перерисовка после обновления данных его не стирает.
+// В общей копии кабинета (там нет слов дня) поля нет.
+const DRAFT = {}, STATE = {};
+function note(t) {
+  const k = t.openedAt, a = `data-k="${k}"`;
+  if (!D.words) return '';
+  if (DRAFT[k] === undefined) return (t.comment ? `<p class="tx"><b>Комментарий:</b> ${esc(t.comment)}</p>` : '') + `<button class="nb" data-note="open" ${a}>${t.comment ? 'Изменить комментарий' : '+ Комментарий'}</button>`;
+  const busy = STATE[k] === 'busy' ? 'disabled' : '';
+  return `<div class="nt"><textarea ${a} maxlength="2000" rows="4" aria-label="Комментарий к сделке" placeholder="Что важно запомнить по этой сделке" ${busy}>${esc(DRAFT[k])}</textarea>` +
+    `<div><button class="nb on" data-note="save" ${a} ${busy}>${busy ? 'Сохраняю…' : 'Сохранить'}</button> <button class="nb" data-note="close" ${a} ${busy}>Отмена</button>${STATE[k] === 'fail' ? ' <span class="r">Не сохранилось, нажми ещё раз.</span>' : ''}</div></div>`;
+}
 function trades() {
   const base = items().filter(i => Q.d ? i.done.length && i.day === Q.d : inRange(i));
   const opts = (k, name, list) => `<select data-sel="${k}" aria-label="${name}"><option value="">${name}: все</option>${list.map(v => `<option ${Q[k] === v ? 'selected' : ''}>${esc(v)}</option>`).join('')}</select>`;
@@ -188,11 +199,12 @@ function trades() {
     const t = i.t, sh = SHOTS.map(([k, n]) => [shotId(t.shots[k]), n]).filter(a => a[0]), id = sh.length && sh[0][0], url = a => 'https://www.tradingview.com/x/' + a + '/';
     const txt = (n, v) => v ? `<p class="tx"><b>${n}:</b> ${esc(v)}</p>` : '';
     return `<div class="c trd"><div>${id ? `<a href="${url(id)}" target="_blank" rel="noopener"><img loading="lazy" src="https://s3.tradingview.com/snapshots/${id[0].toLowerCase()}/${id}.png" alt="Скрин сделки ${esc(t.pair)} ${dm(t.openedAt)}"></a><div class="sh">${sh.map(a => `<a href="${url(a[0])}" target="_blank" rel="noopener">${a[1]}</a>`).join('')}</div>` : '<span class="m">скринов нет</span>'}</div>` +
-      `<div><b style="font-size:16px">${esc(t.pair)} ${t.plan ? esc(t.plan.side) : ''}</b> <span class="m">${dm(t.openedAt)}.${t.openedAt.slice(0, 4)} ${t.openedAt.slice(11, 16)}</span><div class="tags">${[t.session, grade(t) !== NONE && (t.grade.includes('контекст') ? t.grade : 'Класс ' + t.grade), t.entryClass, byTs(t) !== NONE && byTs(t), t.plan && t.plan.rr !== null && 'План ' + t.plan.rr + 'R'].filter(Boolean).map(z => `<span class="tg">${esc(z)}</span>`).join('')}</div>${txt('За', t.thoughts)}${txt('Против', t.against)}${txt('Вывод', t.notes)}</div>` +
+      `<div><b style="font-size:16px">${esc(t.pair)} ${t.plan ? esc(t.plan.side) : ''}</b> <span class="m">${dm(t.openedAt)}.${t.openedAt.slice(0, 4)} ${t.openedAt.slice(11, 16)}</span><div class="tags">${[t.session, grade(t) !== NONE && (t.grade.includes('контекст') ? t.grade : 'Класс ' + t.grade), t.entryClass, byTs(t) !== NONE && byTs(t), t.plan && t.plan.rr !== null && 'План ' + t.plan.rr + 'R'].filter(Boolean).map(z => `<span class="tg">${esc(z)}</span>`).join('')}</div>${txt('За', t.thoughts)}${txt('Против', t.against)}${txt('Вывод', t.notes)}${note(t)}</div>` +
       `<div>${i.done.length ? `<div class="v ${cl(i.usd)}" style="margin-top:0">${usd(i.usd)}</div><div class="m">${rr(i.r, 2)}</div>` : '<div class="v" style="margin-top:0">открыта</div>'}${(e => e && e.held !== null ? `<div class="ln"><span class="m">Если бы держал</span><b>${rr(e.held, 2)}</b></div>` : '')(exit(i))}${i.mine.map(a => `<div class="ln"><span class="m">${esc(a.prop)}</span><b class="${cl(a.usd)}">${a.usd === null ? 'открыта' : usd(a.usd)}</b></div>`).join('')}</div></div>`;
   }).join('') || '<div class="c">Сделок нет.</div>') + (x.length > Q.n ? `<button class="more" data-set="n=${Q.n + 20}">Показать ещё (${x.length - Q.n})</button>` : '');
 }
 function draw() {
+  const el = document.activeElement, typing = el && el.tagName === 'TEXTAREA' && [el.dataset.k, el.selectionStart, el.selectionEnd];
   const btn = (list, c, k, key) => list.map(([i, n]) => `<button class="${c} ${i === k ? 'on' : ''}" aria-pressed="${i === k}" data-set="${key}=${esc(i)}">${esc(n)}</button>`).join('');
   $('per').innerHTML = btn(Object.entries(PER), 'p', Q.p, 'p') + (Q.p === 'c' ? `<input class="dt" type="date" data-sel="f" value="${esc(Q.f)}" aria-label="С"><input class="dt" type="date" data-sel="t" value="${esc(Q.t)}" aria-label="По">` : '');
   const used = [...new Set([...D.trades.flatMap(t => t.accounts.map(a => a.prop)), ...D.props.map(p => p.name)])];   // новый счёт виден и без сделок
@@ -202,6 +214,7 @@ function draw() {
   const at = new Date(D.at * 1000);
   $('upd').textContent = `данные на ${dm(iso(at))} ${at.toTimeString().slice(0, 5)}`;
   $('m').innerHTML = (D.failed ? '<div class="c warn">Таблица сейчас не отвечает, показаны последние сохранённые данные.</div>' : '') + (Q.v === 'a' ? accounts() : Q.v === 't' ? trades() : Q.v === 'e' ? exits() : overview());
+  if (typing) { const x = document.querySelector(`textarea[data-k="${typing[0]}"]`); if (x) { x.focus({ preventScroll: true }); x.setSelectionRange(typing[1], typing[2]); } }
   $('tip').hidden = true;
   history.replaceState(null, '', '#' + new URLSearchParams(Object.entries({ v: Q.v, p: Q.p, a: Q.a, d: Q.d, f: Q.f, t: Q.t }).filter(e => e[1])));
 }
@@ -223,12 +236,39 @@ function tip(e) {
   t.style.left = Math.max(6, Math.min(innerWidth - w - 6, e.clientX - w / 2)) + 'px'; t.style.top = Math.max(6, e.clientY - 40) + 'px';
 }
 document.addEventListener('pointermove', tip);
+// Всё ниже в общую копию не попадает (share.py обрезает файл на load).
 async function load(fresh) {
   const r = await fetch('/api/data' + (fresh ? '?fresh' : ''));
   if (r.status === 401) { location.href = '/login'; return; }
   if (!r.ok) throw new Error(r.status);
-  const d = await r.json(), changed = !D || d.at !== D.at || d.failed !== D.failed; D = d; if (changed) draw();
+  const d = await r.json(), changed = !D || d.at !== D.at || d.failed !== D.failed; D = d;
+  for (const t of D.trades) if (SAVED[t.openedAt] !== undefined) t.comment = SAVED[t.openedAt];   // снимок мог начаться до записи
+  if (changed) draw();
 }
+const SAVED = {};
+async function saveNote(k) {
+  const t = D.trades.find(x => x.openedAt === k), text = DRAFT[k].trim();
+  if (text === (t.comment || '')) { delete DRAFT[k]; delete STATE[k]; return draw(); }
+  STATE[k] = 'busy'; draw();
+  try {
+    const r = await fetch('/api/comment', { method: 'POST', body: new URLSearchParams({ row: t.row, openedAt: k, text }) });
+    if (r.status === 401) { STATE[k] = 'fail'; draw(); alert('Вход закончился. Скопируй комментарий и войди заново.'); return; }
+    if (!r.ok) throw new Error(r.status);
+    SAVED[k] = text; delete DRAFT[k]; delete STATE[k];
+    D.trades.find(x => x.openedAt === k).comment = text;
+  } catch (e) { STATE[k] = 'fail'; }
+  draw();
+}
+document.addEventListener('input', e => { if (e.target.tagName === 'TEXTAREA') DRAFT[e.target.dataset.k] = e.target.value; });
+document.addEventListener('click', e => {
+  const b = e.target.closest('[data-note]'); if (!b || b.disabled) return;
+  const k = b.dataset.k, what = b.dataset.note;
+  if (what === 'save') return saveNote(k);
+  delete STATE[k];
+  if (what === 'open') DRAFT[k] = D.trades.find(x => x.openedAt === k).comment || ''; else delete DRAFT[k];
+  draw();
+  if (what === 'open') document.querySelector(`textarea[data-k="${k}"]`).focus();
+});
 const refresh = () => load(true).catch(() => { if (D) { D.failed = true; draw(); } else $('m').innerHTML = '<div class="c warn">Не удалось загрузить журнал. Обнови страницу через минуту.</div>'; });
 load(false).catch(() => {}).then(refresh);                      // сначала сохранённое, следом свежее
 document.addEventListener('visibilitychange', () => { if (!document.hidden && D && Date.now() / 1000 - D.at > 120) refresh(); });

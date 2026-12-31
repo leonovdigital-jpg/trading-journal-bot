@@ -80,6 +80,10 @@ function close1mCol() { return shot1mCol() + 1; }
 var BY_TS_TITLE = 'По ТС';
 function byTsCol() { return close1mCol() + 1; }
 
+// Комментарий к сделке, пишется в кабинете (с 31.12.2026).
+var COMMENT_TITLE = 'Комментарий';
+function commentCol() { return byTsCol() + 1; }
+
 var PROPS_SHEET = 'Props';
 var STATS_SHEET = 'Статистика';
 var PROPS_MAX_ROW = 50;
@@ -257,6 +261,7 @@ function doPost(e) {
     if (data.action === 'getRulesCards') return getRulesCards(ss);
     if (data.action === 'getFpCalendar') return getFpCalendar();
     if (data.action === 'setByTs')       return setByTs(ss, sheet, data);
+    if (data.action === 'setComment')    return setComment(ss, sheet, data);
     if (data.action === 'setWord')       return setWord(ss, data);
     if (data.action === 'getWords')      return getWords(ss);
     if (data.action === 'markReportSent') return markReportSent(ss, data);
@@ -465,22 +470,40 @@ function setCells(sheet, data) {
   return createResponse(true, 'cells set', { row: row, written: written });
 }
 
-// { row, opened: 'yyyyMMddHHmmss', value: 'да' | 'нет' | '' }. Кнопка живёт в чате сколько угодно, и строки
-// могли сдвинуться: сверяем время входа, не совпало — ищем сделку по нему.
-function setByTs(ss, sheet, data) {
-  var value = String(data.value || '').toLowerCase();
-  if (['да', 'нет', ''].indexOf(value) === -1) return createResponse(false, 'нужно «да» или «нет»');
-  var tz = ss.getSpreadsheetTimeZone(), last = sheet.getLastRow(), row = 0;
+// Сделка по времени входа 'yyyyMMddHHmmss'. Строки могли сдвинуться, пока кнопка висела в чате или была
+// открыта страница: сверяем время, не совпало — ищем сделку по нему. 0 — такой нет.
+function tradeRow(ss, sheet, data) {
+  var tz = ss.getSpreadsheetTimeZone(), last = sheet.getLastRow();
   var same = function (v) { return v instanceof Date && Utilities.formatDate(v, tz, 'yyyyMMddHHmmss') === String(data.opened); };
   var dates = last > 1 ? sheet.getRange(2, 1, last - 1, 1).getValues() : [];
   var want = Number(data.row) - 2;
-  if (dates[want] && same(dates[want][0])) row = want + 2;
-  for (var i = 0; !row && i < dates.length; i++) if (same(dates[i][0])) row = i + 2;
+  if (dates[want] && same(dates[want][0])) return want + 2;
+  for (var i = 0; i < dates.length; i++) if (same(dates[i][0])) return i + 2;
+  return 0;
+}
+
+// { row, opened, value: 'да' | 'нет' | '' }
+function setByTs(ss, sheet, data) {
+  var value = String(data.value || '').toLowerCase();
+  if (['да', 'нет', ''].indexOf(value) === -1) return createResponse(false, 'нужно «да» или «нет»');
+  var row = tradeRow(ss, sheet, data);
   if (!row) return createResponse(false, 'сделка не найдена');
   ensureColumns(sheet, byTsCol());
   sheet.getRange(1, byTsCol()).setValue(BY_TS_TITLE).setFontWeight('bold');
   sheet.getRange(row, byTsCol()).setValue(value);
   return createResponse(true, 'записано', { row: row, value: value });
+}
+
+// { row, opened, text } — комментарий из кабинета целиком; пустой текст его стирает.
+function setComment(ss, sheet, data) {
+  var row = tradeRow(ss, sheet, data);
+  if (!row) return createResponse(false, 'сделка не найдена');
+  var text = String(data.text || '').slice(0, 2000);
+  ensureColumns(sheet, commentCol());
+  sheet.getRange(1, commentCol()).setValue(COMMENT_TITLE).setFontWeight('bold');
+  // Формат «текст» и апостроф не дают комментарию с «=» стать формулой, а «31.12» — датой
+  sheet.getRange(row, commentCol()).setNumberFormat('@').setValue(text.replace(/^(?=[='+])/, "'"));
+  return createResponse(true, 'записано', { row: row });
 }
 
 // { items: [{ row, openedAt, outcome, r, at, best }] }. openedAt сверяем с колонкой A:
@@ -687,6 +710,7 @@ function weeklyTrades(ss, sheet, data) {
       entryClass: String(row[entryClassCol() - 1] || ''),
       filled: String(row[filledCol() - 1] || ''),
       byTs: String(row[byTsCol() - 1] || ''),
+      comment: String(row[commentCol() - 1] || ''),
       shots: {
         m1: String(row[shot1mCol() - 1] || ''),
         m5: String(row[COL_SHOT_5M - 1] || ''),
@@ -1796,8 +1820,8 @@ function buildHeaders(sheet) {
   }
   // план и класс входа живут правее служебных колонок — их подписи возвращаем
   ensureShot1m(sheet);
-  ensureColumns(sheet, byTsCol());
-  sheet.getRange(1, byTsCol()).setValue(BY_TS_TITLE).setFontWeight('bold');
+  ensureColumns(sheet, commentCol());
+  sheet.getRange(1, byTsCol(), 1, 2).setValues([[BY_TS_TITLE, COMMENT_TITLE]]).setFontWeight('bold');
   sheet.getRange(1, planCol(0), 1, PLAN_FIELDS.length).setValues([PLAN_FIELDS]).setFontWeight('bold');
   sheet.getRange(1, entryClassCol()).setValue(ENTRY_CLASS_TITLE).setFontWeight('bold');
   sheet.getRange(1, filledCol()).setValue(FILLED_TITLE).setFontWeight('bold');

@@ -1,6 +1,7 @@
 """Кабинет торгового журнала (127.0.0.1:8092, наружу — через stunnel по SNI).
 
-Данные только читаются из Google-таблицы (tools/sheets.js: weekly + getStats) и лежат снимком в DATA_DIR.
+Данные читаются из Google-таблицы (tools/sheets.js: weekly + getStats) и лежат снимком в DATA_DIR.
+Пишет кабинет только одно: комментарий к сделке (POST /api/comment → setComment).
 Обновление: раз в 30 минут и при открытии страницы, если снимок старше 2 минут.
 Вход: логин + пароль (scrypt), сессия — случайный токен в cookie, в базе только его SHA-256.
 Отдельно от клиентского дашборда: своя база, свой сервис (trade-dash.service).
@@ -11,6 +12,7 @@ import hmac
 import json
 import logging
 import os
+import re
 import secrets
 import sqlite3
 import subprocess
@@ -130,6 +132,17 @@ class Journal:
                 self.failed = True
                 log.error("Не обновил журнал: %s", e)
 
+    def comment(self, row, opened_at, text):
+        """Сначала таблица, потом снимок. Снимок правим отдельно: если как раз идёт обновление, ждать его незачем."""
+        self._ask({"action": "setComment", "row": row, "opened": re.sub(r"\D", "", opened_at), "text": text})
+        threading.Thread(target=self._patch, args=(opened_at, text), daemon=True).start()
+
+    def _patch(self, opened_at, text):
+        with self.busy:
+            for t in (self.snap or {}).get("trades", []):
+                if t["openedAt"] == opened_at:
+                    t["comment"] = text
+
     def loop(self):
         while True:
             self.refresh()
@@ -206,9 +219,11 @@ class Handler(BaseHTTPRequestHandler):
             n = int(self.headers.get("Content-Length") or 0)
         except ValueError:
             n = -1
-        if not 0 <= n <= 4096:
+        if not 0 <= n <= (32768 if self.path == "/api/comment" else 4096):   # 2000 букв кириллицы — до 12 КБ
             return self.send(413, b"too large")
         form = parse_qs(self.rfile.read(n).decode("utf-8", "replace"))
+        if self.path == "/api/comment":
+            return self.comment(form)
         if self.path == "/login":
             login = form.get("login", [""])[0]
             res = check_login(login, form.get("password", [""])[0])
@@ -220,6 +235,20 @@ class Handler(BaseHTTPRequestHandler):
                 con.execute("DELETE FROM sessions WHERE token=?", (sha(self.token()),))
             return self.go("/login", self.cookie("", 0))
         self.send(404, b"not found")
+
+    def comment(self, form):
+        if not logged_in(self.token()):
+            return self.send(401, b"{}", "application/json")
+        row, opened = form.get("row", [""])[0], form.get("openedAt", [""])[0]
+        text = form.get("text", [""])[0].replace("\r\n", "\n").strip()
+        if not re.fullmatch(r"\d{1,6}", row) or not re.fullmatch(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d", opened) or len(text) > 2000:
+            return self.send(400, b"{}", "application/json")
+        try:
+            journal.comment(int(row), opened, text)
+        except Exception as e:
+            log.error("Комментарий не записан: %s", type(e).__name__)
+            return self.send(502, b"{}", "application/json")
+        self.send(200, b"{}", "application/json")
 
 
 def main():

@@ -1,6 +1,6 @@
 # Кабинет торгового журнала
 
-https://trade.169-58-109-159.sslip.io — сайт со входом, только читает журнал (`tools/sheets.js`: `weekly`, `getStats`).
+https://trade.169-58-109-159.sslip.io — сайт со входом. Читает журнал (`tools/sheets.js`: `weekly`, `getStats`, `getWords`), пишет только комментарий к сделке (`setComment`).
 
 - `server.py` — вход и данные, `127.0.0.1:8092`; сервис `trade-dash` (`trade-dash.service`), наружу через stunnel `[trade-dash]`.
 - `web/app.js` — все расчёты и экраны. Правила счетов (фаза, порог, цель) — `RULES` вверху файла, меняются руками.
