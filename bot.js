@@ -1532,12 +1532,15 @@ const weekOf = now => { const day = wordDay(now); return shiftDay(day, -(new Dat
 const weekName = week => [week, shiftDay(week, 6)].map(d => `${d.slice(8)}.${d.slice(5, 7)}`).join('–');
 const escHtml = t => String(t).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 
+// Одна строка = одна мысль, между мыслями пустая строка (просьба 31.12.2026)
+const mistakesHtml = text => escHtml(text.split('\n').map(l => l.trim()).filter(Boolean).join('\n\n'));
+
 // Блок для утра: прошлая неделя, а если её не разобрал — последняя запись с датами, чтобы не путать.
 function mistakesBlock(now) {
   const { weeks } = loadMistakes(), prev = shiftDay(weekOf(now), -7);
   const week = Object.keys(weeks).filter(w => w <= prev && weeks[w].text).sort().pop();
   if (!week) return `<b>📉 Ошибки прошлой недели</b>\nНе записаны. Кнопка «${MISTAKES_BUTTON}» внизу.`;
-  return `<b>📉 ${week === prev ? 'Ошибки прошлой недели' : `Ошибки недели ${weekName(week)} (за прошлую не записаны)`}</b>\n${escHtml(weeks[week].text)}`;
+  return `<b>📉 ${week === prev ? 'Ошибки прошлой недели' : `Ошибки недели ${weekName(week)} (за прошлую не записаны)`}</b>\n${mistakesHtml(weeks[week].text)}`;
 }
 
 async function syncMistakes() {
@@ -1560,7 +1563,7 @@ function mistakesKeyboard(week, has) {
 async function showMistakes(ctx, now = new Date()) {
   if (ctx.chat.id !== adminChatId()) return;
   const { weeks } = loadMistakes(), week = weekOf(now), prev = shiftDay(week, -7);
-  const part = (title, w) => `<b>${title} (${weekName(w)})</b>\n${weeks[w] ? escHtml(weeks[w].text) : 'Пока не записаны.'}`;
+  const part = (title, w) => `<b>${title} (${weekName(w)})</b>\n${weeks[w] ? mistakesHtml(weeks[w].text) : 'Пока не записаны.'}`;
   await ctx.reply(`📉 Ошибки недели\n\n${part('Эта неделя', week)}${weeks[prev] && (weeks[prev].text + (weeks[week] ? weeks[week].text : '')).length < 3500 ? '\n\n' + part('Прошлая', prev) : ''}`,
     { parse_mode: 'HTML', reply_markup: mistakesKeyboard(week, Boolean(weeks[week])) });
 }
@@ -1608,7 +1611,7 @@ async function mistakesTick(now = new Date()) {
     const hhmm = minskTime(now);
     if (new Date(`${wordDay(now)}T00:00:00Z`).getUTCDay() !== 6 || all.reminded === week || hhmm < MISTAKES_FROM || hhmm > MISTAKES_LAST) return;
     const m = await bot.telegram.sendMessage(chatId, `📉 <b>Суббота: разбор ошибок недели ${weekName(week)}</b>\n\n` +
-      (old ? `Уже записано:\n${escHtml(old.text)}\n\nЧто добавить? ` : '') + MISTAKES_ASK +
+      (old ? `Уже записано:\n${mistakesHtml(old.text)}\n\nЧто добавить? ` : '') + MISTAKES_ASK +
       '\n\nНа следующей неделе это будет приходить каждое утро внизу «Цены слова».', { parse_mode: 'HTML', reply_markup: entryKeyboard() });
     saveMistakes({ reminded: week, ask: { id: m.message_id, week, at: now.getTime(), fresh: false } });
   } finally { mistakesBusy = false; }
